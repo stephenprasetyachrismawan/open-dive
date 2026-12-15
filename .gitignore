@@ -1,0 +1,36 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# Runtime telemetry & logs
+runs/
+*.jsonl
+*.log
+
+# .NET / Visual Studio
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+
+# Node / REA caches
+node_modules/
+.cache/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp

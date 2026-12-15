@@ -1,0 +1,92 @@
+# OpenDive for Windows configuration template
+# Copy to opendive.toml or %LOCALAPPDATA%\OpenDive\opendive.toml
+
+[brain]
+host = "127.0.0.1"
+port = 8765
+control_port = 8767
+max_turns = 8
+max_seconds = 120.0
+max_tokens = 800
+frames_per_turn = 1
+app_response_timeout_s = 1.5
+coordinate_space = "auto" # auto | pixels | norm1000
+log_sessions = true
+runs_dir = "runs"
+
+[providers]
+# Examples:
+#   cli-claude:sonnet
+#   cli-codex:gpt-5
+#   cli-agy:default
+#   cli-opencode:default
+#   cli-gemini:gemini-2.5-pro
+#   ollama:qwen2.5vl:7b
+#   openai:gpt-5
+#   anthropic:claude-sonnet-4-5
+#   gemini:gemini-2.5-flash
+#   openrouter:anthropic/claude-sonnet-4
+#   fake:demo
+default_planner = "fake:demo"
+default_decider = "local"
+ollama_base_url = "http://127.0.0.1:11434/v1"
+lmstudio_base_url = "http://127.0.0.1:1234/v1"
+vllm_base_url = "http://127.0.0.1:8000/v1"
+
+[live]
+# Supported live backends: gemini-live:<model>, openai-realtime:<model>, fake:demo
+provider = "gemini-live:gemini-2.5-flash-native-audio-preview"
+active_fps = 1.0
+idle_fps = 0.2
+vad_threshold_rms = 0.015
+silence_end_ms = 650
+
+[safety]
+default_mode = "dry-run" # dry-run | background | drive
+review_every_step = false
+risk_threshold = 0.6
+risk_timeout_s = 2.5
+escape_kill_window_s = 1.0
+require_drive_consent = true
+
+[overlay]
+background = "#E6101828"
+foreground = "#FFF8FAFC"
+accent = "#FF06B6D4"
+opacity = 0.92
+font_size = 13.5
+
+[cursor]
+speed = "normal" # slow | normal | fast | instant
+
+[rea]
+enabled = true
+# Optional path to `rea` / `rea-agents` binary or node script
+command = ""
+allow_npx = false
+timeout_s = 30.0
+
+[[profiles]]
+id = "claude-sub"
+name = "Claude Subscription (CLI)"
+provider = "cli-claude"
+model = ""
+
+[[profiles]]
+id = "codex-sub"
+name = "ChatGPT · Codex (CLI)"
+provider = "cli-codex"
+model = ""
+
+[[profiles]]
+id = "agy-sub"
+name = "Antigravity (CLI)"
+provider = "cli-agy"
+model = ""
+
+[[profiles]]
+id = "ollama-local"
+name = "Ollama Local"
+provider = "ollama"
+model = "qwen2.5vl:7b"
+endpoint = "http://127.0.0.1:11434/v1"

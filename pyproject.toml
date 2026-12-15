@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opendive"
+version = "0.1.0"
+description = "Open-source Windows voice + screen desktop agent inspired by OpenAI Skydive, OpenSkydive, Freefall, and powered by morluto/rea."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "OpenDive contributors" }]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+  "click>=8.1",
+  "httpx>=0.27",
+  "mcp>=2.0",
+  "mss>=9.0",
+  "pillow>=10.0",
+  "pydantic>=2.7",
+  "starlette>=0.37",
+  "uvicorn>=0.30",
+  "websockets>=13.0",
+]
+
+[project.optional-dependencies]
+voice = [
+  "numpy>=1.26",
+  "sounddevice>=0.4.6",
+]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+]
+
+[project.scripts]
+opendive = "opendive.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["brain/src"]
+
+[tool.pytest.ini_options]
+testpaths = ["brain/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"

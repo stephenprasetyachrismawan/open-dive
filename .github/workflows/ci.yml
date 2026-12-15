@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python Brain and run pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pytest -v
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Test OpenDive.Core & cross-compile WPF shell
+        run: |
+          dotnet test windows/OpenDive.sln --verbosity normal
+          dotnet build windows/OpenDive.sln -c Release
+
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python Brain tests on Windows
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pytest -v
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build, test, and publish OpenDive for Windows
+        run: |
+          dotnet test windows/OpenDive.sln --verbosity normal
+          dotnet publish windows/src/OpenDive.Windows/OpenDive.Windows.csproj -c Release -r win-x64 --self-contained false -o dist/OpenDive-win-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenDive-win-x64
+          path: dist/OpenDive-win-x64
