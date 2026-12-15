@@ -18,6 +18,10 @@ def default_data_dir() -> Path:
     return base_dir / "opendive"
 
 
+def default_runs_dir() -> Path:
+    return default_data_dir() / "runs"
+
+
 def split_spec(spec: str) -> tuple[str, str]:
     raw = (spec or "").strip()
     if ":" not in raw:
@@ -148,7 +152,7 @@ def load_config(path: str | Path | None = None) -> Config:
     cfg.coordinate_space = str(brain.get("coordinate_space", cfg.coordinate_space))
     cfg.ring_size = int(brain.get("ring_size", cfg.ring_size))
     cfg.log_sessions = bool(brain.get("log_sessions", cfg.log_sessions))
-    cfg.runs_dir = str(brain.get("runs_dir", cfg.runs_dir))
+    cfg.runs_dir = os.environ.get("OPENDIVE_RUNS_DIR") or str(brain.get("runs_dir", cfg.runs_dir))
 
     prov = raw.get("providers", {})
     cfg.default_planner = str(prov.get("default_planner", cfg.default_planner))

@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".TrimStart('v', 'V')
+            $tag = "v$ver"
+          } else {
+            $tag = "${{ github.ref_name }}"
+            $ver = $tag.TrimStart('v', 'V')
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python Brain & run pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pytest -v
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Test .NET solution and build release MSI + portable ZIP
+        shell: pwsh
+        run: |
+          dotnet test windows/OpenDive.sln --verbosity normal
+          ./scripts/build-msi.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Verify MSI silent install, CLI execution, and uninstall
+        shell: pwsh
+        run: |
+          $MsiPath = (Resolve-Path "dist\OpenDive-*-win-x64.msi").Path
+          $InstallLog = Join-Path (Get-Location) "dist\msi-install.log"
+          $UninstallLog = Join-Path (Get-Location) "dist\msi-uninstall.log"
+
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$MsiPath`" /qn /norestart /l*v `"$InstallLog`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $InstallLog -Tail 80
+            throw "msiexec install failed with exit code $($p.ExitCode)"
+          }
+
+          $InstallDir = "C:\Program Files\OpenDive"
+          foreach ($Req in @("OpenDive.exe", "opendive.cmd", "python\python.exe")) {
+            $Full = Join-Path $InstallDir $Req
+            if (-not (Test-Path $Full)) {
+              throw "Expected installed file missing: $Full"
+            }
+          }
+
+          Push-Location C:\
+          try {
+            & "$InstallDir\opendive.cmd" --version
+            if ($LASTEXITCODE -ne 0) { throw "Installed opendive.cmd --version failed" }
+
+            & "$InstallDir\opendive.cmd" run --provider fake:demo --dry-run --text "release msi smoke test"
+            if ($LASTEXITCODE -ne 0) { throw "Installed opendive.cmd run failed" }
+          } finally {
+            Pop-Location
+          }
+
+          $u = Start-Process msiexec.exe -ArgumentList "/x `"$MsiPath`" /qn /norestart /l*v `"$UninstallLog`"" -Wait -PassThru
+          if ($u.ExitCode -ne 0) {
+            Get-Content $UninstallLog -Tail 80
+            throw "msiexec uninstall failed with exit code $($u.ExitCode)"
+          }
+
+      - name: Publish GitHub Release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $Tag = "${{ steps.meta.outputs.tag }}"
+          $Ver = "${{ steps.meta.outputs.version }}"
+          $Msi = "dist\OpenDive-$Ver-win-x64.msi"
+          $Zip = "dist\OpenDive-$Ver-win-x64-portable.zip"
+          $Sums = "dist\SHA256SUMS.txt"
+
+          $ErrorActionPreference = "Continue"
+          gh release view $Tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+
+          if ($exists) {
+            gh release upload $Tag $Msi $Zip $Sums --clobber
+          } else {
+            gh release create $Tag $Msi $Zip $Sums --title "OpenDive $Tag" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "GitHub Release upload/create failed ($LASTEXITCODE)"
+          }

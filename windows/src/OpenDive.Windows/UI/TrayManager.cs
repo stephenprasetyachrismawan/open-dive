@@ -26,12 +26,30 @@ public sealed class TrayManager : IDisposable
 
         _icon = new WinForms.NotifyIcon
         {
-            Icon = Drawing.SystemIcons.Application,
+            Icon = TryLoadAppIcon(),
             Text = "OpenDive for Windows",
             Visible = true,
             ContextMenuStrip = menu
         };
         _icon.DoubleClick += (_, _) => togglePanel();
+    }
+
+    private static Drawing.Icon TryLoadAppIcon()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                var extracted = Drawing.Icon.ExtractAssociatedIcon(exePath);
+                if (extracted is not null)
+                    return extracted;
+            }
+        }
+        catch
+        {
+        }
+        return Drawing.SystemIcons.Application;
     }
 
     public void Dispose()

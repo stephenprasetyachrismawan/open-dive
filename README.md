@@ -36,6 +36,16 @@ OpenDive brings the voice-and-screen desktop agent experience of **[OpenAI Skydi
 
 ## Quick Start (Windows 10 / 11)
 
+### Option A — Windows `.msi` Installer (Recommended)
+
+Download **`OpenDive-<version>-win-x64.msi`** from **[GitHub Releases](https://github.com/stephenprasetyachrismawan/open-dive/releases)** and double-click to install.
+
+- **Zero runtime prerequisites**: bundles self-contained .NET 8 desktop runtime and Python 3.12 with `opendive` pre-installed.
+- Creates **Start Menu** and **Desktop** shortcuts, registers `OpenDive` in Installed Apps / Add or Remove Programs, and adds `opendive` to your system `PATH`.
+- Launch **OpenDive** from the Start Menu or Desktop, complete onboarding, hold **`Ctrl + Space`** to speak or type in the floating capsule, and press **`Esc` twice** anytime as the kill-switch.
+
+### Option B — Build & Run from Source
+
 Prerequisites: **Python 3.11+** and **.NET 8 SDK**.
 
 ```powershell
@@ -43,6 +53,12 @@ git clone https://github.com/stephenprasetyachrismawan/open-dive.git
 cd open-dive
 .\scripts\setup-windows.ps1
 .\scripts\run-dev.ps1
+```
+
+Or build the `.msi` installer and portable ZIP yourself on Windows:
+
+```powershell
+.\scripts\build-msi.ps1 -Version 0.1.0
 ```
 
 Or run the Python Brain CLI directly:
