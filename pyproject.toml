@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "opendive"
 version = "0.1.0"
-description = "Open-source Windows voice + screen desktop agent inspired by OpenAI Skydive, OpenSkydive, Freefall, and powered by morluto/rea."
+description = "Open-source Windows voice + screen desktop agent inspired by OpenAI Skydive, OpenSkydive, and Freefall."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

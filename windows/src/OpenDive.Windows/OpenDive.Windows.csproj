@@ -12,6 +12,11 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>12</LangVersion>
     <AssemblyName>OpenDive</AssemblyName>
+    <ApplicationIcon>..\..\assets\opendive.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>OpenDive</Product>
+    <Company>OpenDive</Company>
+    <Description>OpenDive for Windows — Voice + Screen Desktop Agent</Description>
   </PropertyGroup>
 
   <ItemGroup>

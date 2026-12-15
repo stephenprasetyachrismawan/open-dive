@@ -28,7 +28,7 @@ Write-Host "Building OpenDive Windows C# / WPF solution (Release)..."
 dotnet test windows\OpenDive.sln
 dotnet build windows\OpenDive.sln -c Release
 
-# 3. Check morluto/rea (rea-agents) and CLI AI tools
+# 3. Check CLI AI tools, STT, and OCR backends
 Write-Host "`nRunning OpenDive Doctor..."
 & ".\.venv\Scripts\opendive.exe" doctor
 

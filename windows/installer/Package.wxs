@@ -1,0 +1,97 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="OpenDive"
+           Manufacturer="OpenDive"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="7A4E2F1B-9C6D-4E8A-B3D1-5F2C8A9E4B10"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="OpenDiveIcon.ico" SourceFile="..\assets\opendive.ico" />
+    <Property Id="ARPPRODUCTICON" Value="OpenDiveIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/stephenprasetyachrismawan/open-dive" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="OpenDive" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="OpenDive" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="OpenDive for Windows" Level="1">
+      <ComponentGroupRef Id="AppPayloadComponents" />
+      <ComponentGroupRef Id="ShellIntegrationComponents" />
+    </Feature>
+
+    <ComponentGroup Id="AppPayloadComponents" Directory="INSTALLFOLDER">
+      <Component Id="OpenDiveExeComponent" Guid="C19D8B4E-5F2A-4D81-9E3B-6A7C1D2E3F40">
+        <File Id="OpenDiveExe" Source="$(var.PayloadDir)\OpenDive.exe" KeyPath="yes">
+          <Shortcut Id="OpenDiveStartMenuShortcut"
+                    Directory="ApplicationProgramsFolder"
+                    Name="OpenDive"
+                    Description="OpenDive for Windows — Voice + Screen Desktop Agent"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="OpenDiveIcon.ico"
+                    Advertise="no" />
+          <Shortcut Id="OpenDiveDesktopShortcut"
+                    Directory="DesktopFolder"
+                    Name="OpenDive"
+                    Description="OpenDive for Windows — Voice + Screen Desktop Agent"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="OpenDiveIcon.ico"
+                    Advertise="no" />
+        </File>
+      </Component>
+
+      <Files Include="$(var.PayloadDir)\**">
+        <Exclude Files="$(var.PayloadDir)\OpenDive.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShellIntegrationComponents">
+      <Component Id="StartMenuCleanupComponent"
+                 Directory="ApplicationProgramsFolder"
+                 Guid="D2A9C7E1-8B3F-4E92-A1C4-7B8D2E3F4A51">
+        <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                      Directory="ApplicationProgramsFolder"
+                      On="uninstall" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\OpenDive"
+                       Name="StartMenuFolder"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+
+      <Component Id="PathEnvironmentComponent"
+                 Directory="INSTALLFOLDER"
+                 Guid="B8C3D5E2-4F1A-49D7-A6E9-1C2D3E4F5A6B">
+        <RegistryValue Root="HKLM"
+                       Key="Software\OpenDive"
+                       Name="InstallPath"
+                       Type="string"
+                       Value="[INSTALLFOLDER]"
+                       KeyPath="yes" />
+        <Environment Id="OpenDivePathEnv"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Permanent="no"
+                     Part="last"
+                     Action="set"
+                     System="yes" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

@@ -57,4 +57,30 @@ public class SettingsTests
         Assert.Contains("--provider", spec.Arguments);
         Assert.Contains("cli-claude", spec.Arguments);
     }
+
+    [Fact]
+    public void BrainLaunchResolver_PrefersBundledEmbeddedPythonWithWritableWorkDir()
+    {
+        string installDir = Path.Combine(Path.GetTempPath(), "opendive-installed");
+        string customDataDir = Path.Combine(Path.GetTempPath(), "opendive-userdata");
+        string bundledExe = Path.Combine(installDir, "python", "python.exe");
+        string bundledPkg = Path.Combine(installDir, "python", "Lib", "site-packages", "opendive", "__init__.py");
+        string devVenv = Path.Combine(installDir, ".venv", "Scripts", "opendive.exe");
+
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { bundledExe, bundledPkg, devVenv };
+        var spec = BrainLaunchResolver.Resolve(
+            installDir,
+            port: 8765,
+            providerSpec: "cli-claude",
+            deciderSpec: "local",
+            fileExists: existing.Contains,
+            dataDir: customDataDir);
+
+        Assert.NotNull(spec);
+        Assert.Equal(bundledExe, spec!.Executable);
+        Assert.Equal(customDataDir, spec.WorkingDirectory);
+        Assert.Equal("-m", spec.Arguments[0]);
+        Assert.Equal("opendive", spec.Arguments[1]);
+        Assert.Equal("serve", spec.Arguments[2]);
+    }
 }

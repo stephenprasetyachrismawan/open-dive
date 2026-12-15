@@ -58,13 +58,16 @@ public sealed class AppSettings
 
     public CursorSpeedMode GetCursorSpeed() => Input.CursorSpeed.Parse(CursorSpeed);
 
-    public static string DefaultSettingsPath()
+    public static string DefaultDataDir()
     {
         var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(baseDir))
             baseDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Path.Combine(baseDir, "OpenDive", "settings.json");
+        return Path.Combine(baseDir, "OpenDive");
     }
+
+    public static string DefaultSettingsPath() =>
+        Path.Combine(DefaultDataDir(), "settings.json");
 
     public static AppSettings Load(string? path = null)
     {

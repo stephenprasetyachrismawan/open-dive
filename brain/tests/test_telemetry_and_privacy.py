@@ -69,3 +69,19 @@ def test_frame_gate_and_six_clocks_telemetry(tmp_path):
     table = format_replay_table(records)
     assert "click" in table
     assert "210.0" in table
+
+
+def test_config_env_runs_dir_and_module_entrypoint(monkeypatch, tmp_path):
+    from click.testing import CliRunner
+
+    from opendive.__main__ import main as main_entry
+    from opendive.config import load_config
+
+    custom_runs = str(tmp_path / "custom-runs")
+    monkeypatch.setenv("OPENDIVE_RUNS_DIR", custom_runs)
+    cfg = load_config()
+    assert cfg.runs_dir == custom_runs
+
+    res = CliRunner().invoke(main_entry, ["--version"])
+    assert res.exit_code == 0
+    assert "opendive" in res.output.lower()

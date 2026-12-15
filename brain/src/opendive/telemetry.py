@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .clock import ActionTiming, SessionClock
+from .config import default_runs_dir
 
 
 class Telemetry:
@@ -16,7 +17,11 @@ class Telemetry:
         self.runs_dir = Path(runs_dir)
         self.clock = clock
         self.session_id = session_id
-        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.runs_dir.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            self.runs_dir = default_runs_dir()
+            self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.runs_dir / f"{session_id}.jsonl"
 
     def record(self, kind: str, data: dict[str, Any]) -> None:

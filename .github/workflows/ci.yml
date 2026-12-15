@@ -49,13 +49,65 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Test and package portable OpenDive-win-x64
+      - name: Test .NET solution and build Windows MSI + portable ZIP
         shell: pwsh
         run: |
           dotnet test windows/OpenDive.sln --verbosity normal
-          ./scripts/package-windows.ps1
+          ./scripts/build-msi.ps1 -Version 0.1.0
+
+      - name: Test silent MSI install, installed opendive CLI, and uninstall
+        shell: pwsh
+        run: |
+          $MsiPath = (Resolve-Path "dist\OpenDive-*-win-x64.msi").Path
+          $InstallLog = Join-Path (Get-Location) "dist\msi-install.log"
+          $UninstallLog = Join-Path (Get-Location) "dist\msi-uninstall.log"
+
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$MsiPath`" /qn /norestart /l*v `"$InstallLog`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $InstallLog -Tail 80
+            throw "msiexec install failed with exit code $($p.ExitCode)"
+          }
+
+          $InstallDir = "C:\Program Files\OpenDive"
+          foreach ($Req in @("OpenDive.exe", "opendive.cmd", "python\python.exe")) {
+            $Full = Join-Path $InstallDir $Req
+            if (-not (Test-Path $Full)) {
+              throw "Expected installed file missing: $Full"
+            }
+          }
+
+          Push-Location C:\
+          try {
+            & "$InstallDir\opendive.cmd" --version
+            if ($LASTEXITCODE -ne 0) { throw "Installed opendive.cmd --version failed" }
+
+            & "$InstallDir\opendive.cmd" doctor --json-out | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Installed opendive.cmd doctor failed" }
+
+            & "$InstallDir\opendive.cmd" run --provider fake:demo --dry-run --text "msi installed smoke test"
+            if ($LASTEXITCODE -ne 0) { throw "Installed opendive.cmd run failed" }
+          } finally {
+            Pop-Location
+          }
+
+          $u = Start-Process msiexec.exe -ArgumentList "/x `"$MsiPath`" /qn /norestart /l*v `"$UninstallLog`"" -Wait -PassThru
+          if ($u.ExitCode -ne 0) {
+            Get-Content $UninstallLog -Tail 80
+            throw "msiexec uninstall failed with exit code $($u.ExitCode)"
+          }
+
+          if (Test-Path "$InstallDir\OpenDive.exe") {
+            throw "OpenDive.exe still exists after MSI uninstall"
+          }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenDive-win-x64
-          path: dist/OpenDive-win-x64
+          name: OpenDive-win-x64-msi
+          path: |
+            dist/OpenDive-*-win-x64.msi
+            dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenDive-win-x64-portable
+          path: dist/OpenDive-*-win-x64-portable.zip
