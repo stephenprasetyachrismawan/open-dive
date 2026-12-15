@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace OpenDive.Windows.Native;
 
@@ -80,7 +81,9 @@ public sealed class WindowsAudioEngine : IDisposable
     private readonly (IntPtr Hdr, IntPtr Buf, int Size)[] _inBuffers = new (IntPtr, IntPtr, int)[4];
     private readonly ConcurrentQueue<IntPtr> _outCleanups = new();
     private volatile bool _capturing;
+    private int _activePlaybackBuffers;
 
+    public bool IsPlaying => Volatile.Read(ref _activePlaybackBuffers) > 0;
     public event Action<byte[], double>? AudioCaptured;
 
     public WindowsAudioEngine()
@@ -199,13 +202,31 @@ public sealed class WindowsAudioEngine : IDisposable
         var wh = new WAVEHDR { lpData = buf, dwBufferLength = (uint)pcm.Length };
         Marshal.StructureToPtr(wh, hdr, false);
         waveOutPrepareHeader(_hWaveOut, hdr, hdrSize);
-        waveOutWrite(_hWaveOut, hdr, hdrSize);
+        Interlocked.Increment(ref _activePlaybackBuffers);
+        int rc = waveOutWrite(_hWaveOut, hdr, hdrSize);
+        if (rc != 0)
+            Interlocked.Decrement(ref _activePlaybackBuffers);
+    }
+
+    public void StopPlayback()
+    {
+        if (_hWaveOut != IntPtr.Zero)
+        {
+            waveOutReset(_hWaveOut);
+            DrainPlaybackCleanups();
+        }
+        Interlocked.Exchange(ref _activePlaybackBuffers, 0);
     }
 
     private void OnWaveOut(IntPtr hwo, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
     {
         if (uMsg == MM_WOM_DONE && dwParam1 != IntPtr.Zero)
+        {
             _outCleanups.Enqueue(dwParam1);
+            int val = Interlocked.Decrement(ref _activePlaybackBuffers);
+            if (val < 0)
+                Interlocked.Exchange(ref _activePlaybackBuffers, 0);
+        }
     }
 
     private void DrainPlaybackCleanups()
@@ -240,8 +261,7 @@ public sealed class WindowsAudioEngine : IDisposable
         StopCapture();
         if (_hWaveOut != IntPtr.Zero)
         {
-            waveOutReset(_hWaveOut);
-            DrainPlaybackCleanups();
+            StopPlayback();
             waveOutClose(_hWaveOut);
             _hWaveOut = IntPtr.Zero;
         }

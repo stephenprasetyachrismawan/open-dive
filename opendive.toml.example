@@ -33,6 +33,14 @@ ollama_base_url = "http://127.0.0.1:11434/v1"
 lmstudio_base_url = "http://127.0.0.1:1234/v1"
 vllm_base_url = "http://127.0.0.1:8000/v1"
 
+[voice]
+stt = "auto" # auto | sapi | faster-whisper | local | openai | fake
+barge_in = true
+
+[ocr]
+enabled = true
+backend = "auto" # auto | winrt | tesseract | none
+
 [live]
 # Supported live backends: gemini-live:<model>, openai-realtime:<model>, fake:demo
 provider = "gemini-live:gemini-2.5-flash-native-audio-preview"
@@ -58,13 +66,6 @@ font_size = 13.5
 
 [cursor]
 speed = "normal" # slow | normal | fast | instant
-
-[rea]
-enabled = true
-# Optional path to `rea` / `rea-agents` binary or node script
-command = ""
-allow_npx = false
-timeout_s = 30.0
 
 [[profiles]]
 id = "claude-sub"

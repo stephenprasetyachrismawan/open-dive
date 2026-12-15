@@ -1,8 +1,8 @@
 # OpenDive Local WebSocket & Binary Frame Protocol
 
 OpenDive uses a split architecture:
-- **Windows Desktop Shell** (`OpenDive.Windows.exe`, C# / WPF .NET 8): Screen capture, global keyboard/mouse hooks, transparent Skydive overlay, Windows UI Automation, audio capture/playback, `SendInput`, and Windows Credential Manager.
-- **Python Brain** (`opendive serve`): Planner loop, Live realtime coordinator, Intent router, Safety gate, Six Clocks telemetry, `morluto/rea` bridge, and MCP bridge.
+- **Windows Desktop Shell** (`OpenDive.Windows.exe`, C# / WPF .NET 8): Screen & window capture, global keyboard/mouse hooks, transparent Skydive overlay, Windows UI Automation, audio capture/playback with barge-in, `SendInput`, and Windows Credential Manager.
+- **Python Brain** (`opendive serve`): Planner loop, Live realtime coordinator, Intent router, local OCR fallback, local STT, Safety gate, Six Clocks telemetry, and MCP bridge.
 
 Default endpoints (bound strictly to `127.0.0.1`):
 - WebSocket session: `ws://127.0.0.1:8765/v1/session`
@@ -51,24 +51,27 @@ Every text WebSocket message is a UTF-8 JSON object:
 | `computer.input.nack` | `reason` (`"escape_twice"` \| `"user_input"` \| `"stop_button"`) | Signals immediate physical preemption from global hooks |
 | `live.start` | `provider?` | Starts continuous voice + vision Live mode |
 | `live.stop` | `{}` | Stops Live mode |
-| `ax.result` | `request_id`, `window_title?`, `nodes` (`[...]`), `target_rects?` | Windows UI Automation tree snapshot |
-| `rea.inspect` | `request_id`, `path`, `kind?` (`"desktop"` \| `"js"` \| `"managed"` \| `"ui"`) | Triggers `ReaBridge` (`morluto/rea`) inspection |
+| `ax.result` | `request_id`, `window_title?`, `visible_text?`, `nodes` (`[...]`), `target_rects?` | Windows UI Automation tree + visible text snapshot |
+| `profile.test` | `request_id`, `provider`, `endpoint?` | Tests connectivity of a configured AI profile |
+| `profile.discover_models` | `request_id`, `endpoint` | Discovers available models from Ollama / OpenAI-compatible server |
 | `task.activate` / `task.dismiss` / `task.finish` | `task_id` | Task lifecycle updates from the floating panel |
+| `overlay.style` | `background?`, `foreground?`, `accent?`, `opacity?`, `font_size?` | Restyles overlay colors |
 | `stop` | `{}` | Cancels active run & releases any held inputs |
 
 ### Brain → Client Messages
 
 | `type` | Key `data` fields | Purpose |
 | --- | --- | --- |
-| `session.ready` | `session`, `mode`, `modes`, `providers`, `rea_available` | Confirms session setup |
+| `session.ready` | `session`, `mode`, `modes`, `stt_backend`, `ocr_backend` | Confirms session setup |
 | `computer.label.updated` | `label` (`Idle` \| `Listening` \| `Thinking` \| `Working` \| `Waiting` \| `Paused` \| `Error` \| `Done`) | Drives the 7-state Skydive orb / companion |
 | `computer.commands` | `batch_id`, `mode`, `cursor_speed`, `commands` (`[{index, verb, args, raw}]`) | Streams parsed, safety-checked commands for execution |
-| `confirm.request` | `confirm_id`, `command`, `reason`, `timeout_s`, `x?`, `y?` | Displays the countdown confirmation pill |
-| `overlay.annotate` | `id`, `shape` (`circle` \| `box` \| `arrow` \| `text`), `x`, `y`, `width`, `height`, `text?`, `color?`, `ttl_ms?` | Draws Skydive visual annotation over screen |
+| `confirm.request` | `confirm_id`, `command`, `reason`, `timeout_s`, `x?`, `y?` | Displays the live countdown confirmation pill |
+| `overlay.annotate` | `id`, `shape` (`circle` \| `box` \| `arrow` \| `text` \| `spotlight`), `x`, `y`, `width`, `height`, `text?`, `color?`, `step?`, `ttl_ms?` | Draws Skydive visual annotation or spotlight over screen |
 | `overlay.clear` | `{}` | Clears active overlay annotations |
 | `overlay.style` | `background?`, `foreground?`, `accent?`, `opacity?`, `font_size?` | Dynamically restyles overlay/caption colors |
 | `ax.query` | `request_id`, `x?`, `y?`, `target_app?` | Requests Windows UI Automation snapshot |
-| `rea.result` | `request_id`, `ok`, `inspection` / `error` | Returns structured `morluto/rea` inspection output |
+| `profile.test.result` | `request_id`, `ok`, `latency_ms`, `message` | Returns live profile connection test output |
+| `profile.models.result` | `request_id`, `ok`, `models`, `error?` | Returns discovered model IDs |
 | `live.state` | `on`, `provider?`, `fps?`, `error?` | Reports Live mode status |
 | `live.transcript` | `role` (`user` \| `agent`), `text`, `final` | Streams live user/assistant transcript |
 | `task.list` | `tasks` (`[{id, title, status, steps}]`) | Updates task progress list in floating panel |
@@ -93,7 +96,7 @@ hold KEY | hold mouse [left|right|middle]
 release KEY | release mouse
 wait MS
 inspect X Y W H
-annotate circle|box|arrow|text X Y W H ["label"] [color=#HEX]
+annotate circle|box|arrow|text|spotlight X Y W H ["label"] [step=N] [color=#HEX]
 clear_annotations
 style [bg=#HEX] [fg=#HEX] [accent=#HEX] [opacity=0.85]
 speed slow|normal|fast|instant

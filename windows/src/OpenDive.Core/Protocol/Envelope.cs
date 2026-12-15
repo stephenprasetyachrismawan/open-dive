@@ -144,6 +144,7 @@ public sealed class AnnotatePayload
     [JsonPropertyName("height")] public double Height { get; set; }
     [JsonPropertyName("text")] public string? Text { get; set; }
     [JsonPropertyName("color")] public string? Color { get; set; }
+    [JsonPropertyName("step")] public int? Step { get; set; }
     [JsonPropertyName("ttl_ms")] public int TtlMs { get; set; } = 8000;
 }
 

@@ -19,7 +19,7 @@ def test_parse_all_verbs_and_skydive_overlay():
     release shift
     wait 250
     inspect 0 0 100 100
-    annotate circle 120 80 200 60 "Search Box" color=#06B6D4 ttl_ms=5000
+    annotate spotlight 120 80 200 60 "Search Box" step=1 color=#06B6D4 ttl_ms=5000
     style bg=#E6090D16 fg=#FFFFFFFF accent=#FF10B981 opacity=0.85
     speed fast
     say "Checking results"
@@ -33,8 +33,9 @@ def test_parse_all_verbs_and_skydive_overlay():
     assert cmds[1].args == {"x": 300.0, "y": 400.0, "button": "right", "count": 2}
     ann = cmds[11]
     assert ann.verb == "annotate"
-    assert ann.args["shape"] == "circle"
+    assert ann.args["shape"] == "spotlight"
     assert ann.args["text"] == "Search Box"
+    assert ann.args["step"] == 1
     assert ann.args["color"] == "#06B6D4"
     assert ann.args["ttl_ms"] == 5000
     st = cmds[12]
@@ -62,3 +63,9 @@ def test_rejects_out_of_bounds_and_invalid_syntax():
 
     bad_speed = parse_line("speed warp9")
     assert isinstance(bad_speed, Rejected)
+
+    bad_step = parse_line("annotate circle 10 10 50 50 step=0")
+    assert isinstance(bad_step, Rejected)
+
+    bad_step_high = parse_line("annotate circle 10 10 50 50 step=105")
+    assert isinstance(bad_step_high, Rejected)

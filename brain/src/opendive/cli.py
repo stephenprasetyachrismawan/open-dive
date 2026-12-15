@@ -10,8 +10,9 @@ from pathlib import Path
 import click
 
 from . import __version__
-from .audio.stt import load_wav_pcm16, make_stt
+from .audio.stt import detect_stt_backend, load_wav_pcm16, make_stt
 from .brain.loop import Brain, BrainConfig, Printer
+from .capture.ocr import LocalOcrEngine, detect_ocr_backend
 from .capture.ring import FrameRing
 from .capture.windows import FakeCapturer, MssCapturer
 from .clock import SessionClock
@@ -19,7 +20,6 @@ from .config import ProfileStore, load_config
 from .decide import get_decider
 from .providers import get_provider
 from .providers.cli_subs import CLI_EXECUTABLES, resolve_cli_executable
-from .rea.bridge import ReaBridge
 from .safety.gate import SafetyGate
 from .safety.killswitch import KillSwitch
 from .server.dispatch import DryRunSink
@@ -27,7 +27,7 @@ from .server.session import BrainServer
 from .telemetry import Telemetry, format_replay_table, load_run_records, run_benchmark
 
 
-@click.group(help="OpenDive for Windows — voice + screen desktop agent powered by any model and morluto/rea.")
+@click.group(help="OpenDive for Windows — voice + screen desktop agent powered by your own AI subscriptions.")
 @click.version_option(__version__, prog_name="opendive")
 def main() -> None:
     pass
@@ -102,6 +102,7 @@ def run(
         gate = SafetyGate(decider=dec, live=not dry_run, review_every_step=cfg.safety.review_every_step)
         sink = DryRunSink()
         telemetry = Telemetry(cfg.runs_dir, clock, session_id="cli_" + str(int(clock.now() * 1000))) if cfg.log_sessions else None
+        ocr = LocalOcrEngine(backend=cfg.ocr_backend) if cfg.ocr_enabled else None
         brain = Brain(
             provider=prov,
             decider=dec,
@@ -112,6 +113,7 @@ def run(
             telemetry=telemetry,
             killswitch=KillSwitch(),
             config=BrainConfig(dry_run=dry_run, coordinate_space=cfg.coordinate_space),
+            ocr=ocr,
             printer=Printer(clock),
         )
         result = await brain.run(prompt)
@@ -123,68 +125,41 @@ def run(
     raise SystemExit(asyncio.run(_run()))
 
 
-@main.command(help="Check local environment: CLI AI subscriptions, API key env vars, and morluto/rea availability.")
+@main.command(help="Check local environment: CLI AI subscriptions, API key env vars, STT, and OCR backends.")
 @click.option("--json-out", "as_json", is_flag=True, help="Output machine-readable JSON.")
 def doctor(as_json: bool) -> None:
-    cfg = load_config()
+    cli_status = {
+        vendor: (resolve_cli_executable(vendor) or "missing")
+        for vendor in CLI_EXECUTABLES
+    }
+    env_keys = {
+        name: bool(os.environ.get(name, "").strip())
+        for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
+    }
+    report: dict[str, object] = {
+        "version": __version__,
+        "platform": sys.platform,
+        "python": sys.version.split()[0],
+        "cli_subscriptions": cli_status,
+        "api_keys_present": env_keys,
+        "stt_backend": detect_stt_backend(),
+        "ocr_backend": detect_ocr_backend(),
+    }
 
-    async def _check() -> dict[str, object]:
-        rea = ReaBridge(cfg.rea)
-        rea_info = await rea.check_availability()
-        cli_status = {
-            vendor: (resolve_cli_executable(vendor) or "missing")
-            for vendor in CLI_EXECUTABLES
-        }
-        env_keys = {
-            name: bool(os.environ.get(name, "").strip())
-            for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
-        }
-        return {
-            "version": __version__,
-            "platform": sys.platform,
-            "python": sys.version.split()[0],
-            "cli_subscriptions": cli_status,
-            "api_keys_present": env_keys,
-            "rea": rea_info.to_dict(),
-        }
-
-    report = asyncio.run(_check())
     if as_json:
         click.echo(json.dumps(report, indent=2))
         return
 
     click.echo(f"OpenDive v{report['version']} ({report['platform']}, Python {report['python']})")
     click.echo("\nCLI AI Subscriptions:")
-    for vendor, path in report["cli_subscriptions"].items():  # type: ignore[union-attr]
+    for vendor, path in cli_status.items():
         click.echo(f"  - {vendor:<14}: {path}")
     click.echo("\nAPI Keys in Environment (presence only):")
-    for k, present in report["api_keys_present"].items():  # type: ignore[union-attr]
+    for k, present in env_keys.items():
         click.echo(f"  - {k:<20}: {'set' if present else 'unset'}")
-    rea_d = report["rea"]  # type: ignore[assignment]
-    click.echo("\nmorluto/rea (rea-agents):")
-    click.echo(f"  - available         : {rea_d['available']}")
-    click.echo(f"  - windows_native_ui : {rea_d['windows_native_ui']}")
-    if rea_d.get("reason"):
-        click.echo(f"  - note              : {rea_d['reason']}")
-
-
-@main.command("inspect-app", help="Inspect a desktop application folder or binary using morluto/rea.")
-@click.argument("target_path", type=click.Path(exists=False))
-@click.option("--kind", type=click.Choice(["desktop", "js", "managed"]), default="desktop", show_default=True)
-def inspect_app(target_path: str, kind: str) -> None:
-    cfg = load_config()
-    rea = ReaBridge(cfg.rea)
-
-    async def _go() -> dict[str, object]:
-        if kind == "js":
-            res = await rea.analyze_javascript_application(target_path)
-        elif kind == "managed":
-            res = await rea.inspect_managed_artifact(target_path)
-        else:
-            res = await rea.inspect_desktop_application(target_path)
-        return res.to_dict()
-
-    click.echo(json.dumps(asyncio.run(_go()), indent=2))
+    click.echo("\nLocal Voice & Screen Intelligence:")
+    click.echo(f"  - STT backend       : {report['stt_backend']}")
+    click.echo(f"  - OCR backend       : {report['ocr_backend']}")
 
 
 @main.command(help="Start the OpenDive MCP server (stdio by default, or --http host:port).")

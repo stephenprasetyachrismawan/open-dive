@@ -30,11 +30,11 @@ public sealed class OnboardingWindow : Window
         stack.Children.Add(new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = "• Hold Ctrl+Space to push-to-talk or toggle the floating capsule.\n" +
+            Text = "• Hold Ctrl+Space to push-to-talk (offline Windows speech) or toggle the floating capsule.\n" +
                    "• Press Esc twice within 1 second at any time to stop immediately.\n" +
                    "• Starts safely in Dry-run mode; switch to Background (Windows UI Automation) or opt into Drive mode in Settings.\n" +
                    "• Use your own CLI subscriptions (Claude, Codex, Antigravity, OpenCode, Gemini) or Ollama / API keys.\n" +
-                   "• Powered by morluto/rea (`rea-agents`) for deep Windows app inspection.",
+                   "• Built-in local OCR and visual Window Picker keep desktop tasks fast and private.",
             FontSize = 13,
             LineHeight = 22,
             Margin = new Thickness(0, 0, 0, 20)

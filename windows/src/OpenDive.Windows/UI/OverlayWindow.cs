@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -16,7 +15,8 @@ namespace OpenDive.Windows.UI;
 
 /// <summary>
 /// Full-virtual-desktop transparent click-through WPF overlay excluded from capture (WDA_EXCLUDEFROMCAPTURE).
-/// Renders the 7-state Skydive orb/companion, trail, click ripples, screen annotations, and hit-testable action pills.
+/// Renders the 7-state Skydive orb/companion, trail, click ripples, spotlight dimming,
+/// numbered step badges, screen annotations, and a live countdown confirmation pill.
 /// </summary>
 public sealed class OverlayWindow : Window
 {
@@ -25,15 +25,17 @@ public sealed class OverlayWindow : Window
     private readonly StackPanel _pillHost;
     private readonly Border _stopPill;
     private readonly Border _confirmPill;
+    private readonly Border _confirmProgressFill;
     private readonly TextBlock _confirmTitle;
     private readonly TextBlock _confirmReason;
+    private readonly Button _cancelBtn;
     private readonly TextBlock _bubbleText;
     private readonly Border _bubbleCard;
     private readonly DispatcherTimer _hitTestTimer;
     private readonly List<ScreenAnnotation> _annotations = [];
 
     private OverlayTheme _theme = new();
-    private string? _activeConfirmId;
+    private ConfirmationCountdown? _countdown;
     private DateTimeOffset _lastTick = DateTimeOffset.UtcNow;
     private DateTimeOffset _bubbleExpiresAt = DateTimeOffset.MinValue;
     private VirtualDesktopBounds _virtualDesktop;
@@ -58,7 +60,7 @@ public sealed class OverlayWindow : Window
         UpdateDesktopGeometry();
 
         var root = new Grid();
-        _canvas = new OverlayCanvas(_animator, _annotations, () => _theme);
+        _canvas = new OverlayCanvas(_animator, _annotations, () => _theme, () => new Size(Width, Height));
         root.Children.Add(_canvas);
 
         // Floating speech bubble near companion
@@ -114,16 +116,31 @@ public sealed class OverlayWindow : Window
 
         _confirmTitle = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = Brushes.White };
         _confirmReason = new TextBlock { FontSize = 11.5, Foreground = Brushes.LightGray, Margin = new Thickness(0, 2, 0, 8), TextWrapping = TextWrapping.Wrap, MaxWidth = 340 };
-        var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0), Background = ParseBrush("#FF334155", Colors.SlateGray), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
-        var allowBtn = new Button { Content = "Allow once", Padding = new Thickness(10, 4, 10, 4), Background = ParseBrush("#FF06B6D4", Colors.Cyan), Foreground = Brushes.Black, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0) };
-        cancelBtn.Click += (_, _) => RespondConfirm(false);
+
+        _confirmProgressFill = new Border
+        {
+            Height = 3,
+            CornerRadius = new CornerRadius(2),
+            Background = ParseBrush("#FFF59E0B", Colors.Orange),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Width = 320,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+
+        _cancelBtn = new Button { Content = "Cancel (30s)", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0), Background = ParseBrush("#FF334155", Colors.SlateGray), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        var allowBtn = new Button { Content = "Allow once", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0), Background = ParseBrush("#FF06B6D4", Colors.Cyan), Foreground = Brushes.Black, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0) };
+        var nowBtn = new Button { Content = "Now", Padding = new Thickness(10, 4, 10, 4), Background = ParseBrush("#FF10B981", Colors.MediumSeaGreen), Foreground = Brushes.Black, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0) };
+        _cancelBtn.Click += (_, _) => RespondConfirm(false);
         allowBtn.Click += (_, _) => RespondConfirm(true);
+        nowBtn.Click += (_, _) => RespondConfirm(true);
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(_cancelBtn);
         btnRow.Children.Add(allowBtn);
+        btnRow.Children.Add(nowBtn);
 
         var confirmStack = new StackPanel();
+        confirmStack.Children.Add(_confirmProgressFill);
         confirmStack.Children.Add(_confirmTitle);
         confirmStack.Children.Add(_confirmReason);
         confirmStack.Children.Add(btnRow);
@@ -223,6 +240,7 @@ public sealed class OverlayWindow : Window
             Height = payload.Height / _dpiScale,
             Text = payload.Text,
             Color = payload.Color ?? _theme.Accent,
+            StepNumber = payload.Step,
             ExpiresAt = DateTimeOffset.UtcNow.AddMilliseconds(payload.TtlMs <= 0 ? 8000 : payload.TtlMs)
         });
         _canvas.InvalidateVisual();
@@ -236,9 +254,11 @@ public sealed class OverlayWindow : Window
 
     public void ShowConfirmation(ConfirmRequestPayload req)
     {
-        _activeConfirmId = req.ConfirmId;
+        _countdown = new ConfirmationCountdown(req.ConfirmId, req.TimeoutS > 0 ? req.TimeoutS : 30.0);
         _confirmTitle.Text = $"Confirm: {req.Command}";
         _confirmReason.Text = req.Reason;
+        _cancelBtn.Content = $"Cancel ({_countdown.RemainingWholeSeconds}s)";
+        _confirmProgressFill.Width = 320;
         _confirmPill.Visibility = Visibility.Visible;
         if (req.X.HasValue && req.Y.HasValue)
             _animator.MoveTo((req.X.Value - _virtualDesktop.LeftPx) / _dpiScale, (req.Y.Value - _virtualDesktop.TopPx) / _dpiScale);
@@ -246,8 +266,8 @@ public sealed class OverlayWindow : Window
 
     private void RespondConfirm(bool approved)
     {
-        var id = _activeConfirmId;
-        _activeConfirmId = null;
+        var id = _countdown?.ConfirmId;
+        _countdown = null;
         _confirmPill.Visibility = Visibility.Collapsed;
         if (!string.IsNullOrEmpty(id))
             ConfirmResponded?.Invoke(id, approved);
@@ -261,6 +281,15 @@ public sealed class OverlayWindow : Window
 
         _animator.Step(dt);
         _annotations.RemoveAll(a => a.ExpiresAt <= now);
+
+        if (_countdown is not null)
+        {
+            bool expired = _countdown.Tick(dt);
+            _confirmProgressFill.Width = Math.Max(0.0, 320.0 * _countdown.Progress);
+            _cancelBtn.Content = $"Cancel ({_countdown.RemainingWholeSeconds}s)";
+            if (expired)
+                RespondConfirm(false);
+        }
 
         if (_bubbleCard.Visibility == Visibility.Visible)
         {
@@ -359,27 +388,42 @@ public sealed class OverlayWindow : Window
         private readonly CompanionAnimator _anim;
         private readonly List<ScreenAnnotation> _anns;
         private readonly Func<OverlayTheme> _themeGetter;
+        private readonly Func<Size> _sizeGetter;
 
-        public OverlayCanvas(CompanionAnimator anim, List<ScreenAnnotation> anns, Func<OverlayTheme> themeGetter)
+        public OverlayCanvas(
+            CompanionAnimator anim,
+            List<ScreenAnnotation> anns,
+            Func<OverlayTheme> themeGetter,
+            Func<Size> sizeGetter)
         {
             _anim = anim;
             _anns = anns;
             _themeGetter = themeGetter;
+            _sizeGetter = sizeGetter;
             IsHitTestVisible = false;
         }
 
         protected override void OnRender(DrawingContext dc)
         {
             var theme = _themeGetter();
+            var canvasSize = _sizeGetter();
 
-            // 1. Annotations (circle, box, arrow, text)
+            // 1. Annotations (spotlight, circle, box, arrow, text) + numbered teaching badges
             foreach (var ann in _anns)
             {
                 var brush = ParseBrush(ann.Color, Colors.Cyan);
                 var pen = new Pen(brush, 2.5);
                 var rect = new Rect(ann.X, ann.Y, Math.Max(12, ann.Width), Math.Max(12, ann.Height));
 
-                if (ann.Shape == "circle")
+                if (ann.Shape == "spotlight")
+                {
+                    var outer = new RectangleGeometry(new Rect(0, 0, Math.Max(1, canvasSize.Width), Math.Max(1, canvasSize.Height)));
+                    var cutout = new RectangleGeometry(rect, 10, 10);
+                    var dimmed = new CombinedGeometry(GeometryCombineMode.Exclude, outer, cutout);
+                    dc.DrawGeometry(ParseBrush("#88080E1A", Color.FromArgb(136, 8, 14, 26)), null, dimmed);
+                    dc.DrawRoundedRectangle(null, new Pen(brush, 3.0), rect, 10, 10);
+                }
+                else if (ann.Shape == "circle")
                 {
                     dc.DrawEllipse(null, pen, new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2), rect.Width / 2, rect.Height / 2);
                 }
@@ -393,6 +437,21 @@ public sealed class OverlayWindow : Window
                     dc.DrawEllipse(brush, null, new Point(rect.Right, rect.Bottom), 5, 5);
                 }
 
+                if (ann.StepNumber is int step && step > 0)
+                {
+                    var badgeCenter = new Point(Math.Max(14, rect.X - 6), Math.Max(14, rect.Y - 6));
+                    dc.DrawEllipse(brush, new Pen(Brushes.White, 1.5), badgeCenter, 12, 12);
+                    var stepText = new FormattedText(
+                        step.ToString(CultureInfo.InvariantCulture),
+                        CultureInfo.CurrentUICulture,
+                        FlowDirection.LeftToRight,
+                        new Typeface("Segoe UI Bold"),
+                        12,
+                        Brushes.Black,
+                        1.0);
+                    dc.DrawText(stepText, new Point(badgeCenter.X - stepText.Width / 2, badgeCenter.Y - stepText.Height / 2));
+                }
+
                 if (!string.IsNullOrWhiteSpace(ann.Text))
                 {
                     var ft = new FormattedText(
@@ -403,7 +462,8 @@ public sealed class OverlayWindow : Window
                         theme.FontSize,
                         ParseBrush(theme.Foreground, Colors.White),
                         1.0);
-                    var pill = new Rect(rect.X, Math.Max(4, rect.Y - ft.Height - 8), ft.Width + 12, ft.Height + 6);
+                    double labelX = ann.StepNumber is > 0 ? rect.X + 14 : rect.X;
+                    var pill = new Rect(labelX, Math.Max(4, rect.Y - ft.Height - 10), ft.Width + 12, ft.Height + 6);
                     dc.DrawRoundedRectangle(ParseBrush(theme.Background, Colors.MidnightBlue), new Pen(brush, 1), pill, 6, 6);
                     dc.DrawText(ft, new Point(pill.X + 6, pill.Y + 3));
                 }

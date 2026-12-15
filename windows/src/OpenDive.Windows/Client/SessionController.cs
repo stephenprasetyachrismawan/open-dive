@@ -51,7 +51,8 @@ public sealed class SessionController : IAsyncDisposable
     public event Action<string>? AgentSaid;
     public event Action<List<TaskDto>>? TasksUpdated;
     public event Action<string>? StatusMessage;
-    public event Action<string>? ReaInspectionResult;
+    public event Action<bool, double, string>? ProfileTestCompleted;
+    public event Action<bool, List<string>, string?>? ModelsDiscovered;
     public event Action? PanelToggleRequested;
 
     public SessionController(AppSettings settings, OverlayWindow overlay, Dispatcher dispatcher)
@@ -73,11 +74,15 @@ public sealed class SessionController : IAsyncDisposable
 
         _hooks.KillTriggered += reason => _ = HandleKillTriggeredAsync(reason);
         _hooks.PushToTalkChanged += OnPushToTalkChanged;
-        _hooks.PanelToggleRequested += () => _dispatcher.BeginInvoke(() => PanelToggleRequested?.Invoke());
+        _hooks.PanelToggleRequested += () => _ = _dispatcher.BeginInvoke(() => PanelToggleRequested?.Invoke());
 
         _audio.AudioCaptured += (pcm, rms) =>
         {
-            _dispatcher.BeginInvoke(() => _overlay.Animator.MicLevel = Math.Min(1.0, rms * 14.0));
+            // Barge-in: if agent audio is speaking in Live mode and user talks, halt playback immediately.
+            if (_liveOn && _audio.IsPlaying && rms >= 0.025)
+                _audio.StopPlayback();
+
+            _ = _dispatcher.BeginInvoke(() => _overlay.Animator.MicLevel = Math.Min(1.0, rms * 14.0));
             _ = _conn.SendMediaAsync(new MediaFrame(MediaKind.MicPcm16_16k, _clock.Elapsed.TotalSeconds, ++_audioSeq, pcm));
         };
 
@@ -173,6 +178,19 @@ public sealed class SessionController : IAsyncDisposable
         }
     }
 
+    public IReadOnlyList<(WindowCandidate Window, byte[]? ThumbnailJpeg)> GetOpenWindowsWithThumbnails()
+    {
+        int selfPid = Environment.ProcessId;
+        var list = _capturer.EnumerateOpenWindows(selfPid);
+        var outList = new List<(WindowCandidate, byte[]?)>(list.Count);
+        foreach (var win in list)
+        {
+            byte[]? thumb = _capturer.CaptureWindowThumbnail(win.Hwnd, 280)?.JpegBytes;
+            outList.Add((win, thumb));
+        }
+        return outList;
+    }
+
     public async Task SubmitTextAsync(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || !_conn.IsConnected)
@@ -192,6 +210,11 @@ public sealed class SessionController : IAsyncDisposable
     public async Task ShareActiveWindowQuestionAsync(string question)
     {
         IntPtr hwnd = WindowsUiAutomation.FindTargetWindow(_settings.TargetApp);
+        await ShareWindowQuestionAsync(hwnd, question);
+    }
+
+    public async Task ShareWindowQuestionAsync(IntPtr hwnd, string question)
+    {
         var shot = _capturer.CaptureWindow(hwnd);
         if (shot is not null && _conn.IsConnected)
         {
@@ -208,6 +231,35 @@ public sealed class SessionController : IAsyncDisposable
             }, _sessionId, now));
         }
         await SubmitTextAsync(question);
+    }
+
+    public async Task TestProfileAsync(string providerSpec, string? endpoint)
+    {
+        if (!_conn.IsConnected)
+        {
+            ProfileTestCompleted?.Invoke(false, 0.0, "Not connected to OpenDive Brain.");
+            return;
+        }
+        await _conn.SendEnvelopeAsync(Envelope.Create("profile.test", new
+        {
+            request_id = Guid.NewGuid().ToString("N")[..8],
+            provider = providerSpec,
+            endpoint
+        }, _sessionId, _clock.Elapsed.TotalSeconds));
+    }
+
+    public async Task DiscoverModelsAsync(string endpoint)
+    {
+        if (!_conn.IsConnected)
+        {
+            ModelsDiscovered?.Invoke(false, [], "Not connected to OpenDive Brain.");
+            return;
+        }
+        await _conn.SendEnvelopeAsync(Envelope.Create("profile.discover_models", new
+        {
+            request_id = Guid.NewGuid().ToString("N")[..8],
+            endpoint
+        }, _sessionId, _clock.Elapsed.TotalSeconds));
     }
 
     public async Task UpdateClientStateAsync()
@@ -236,26 +288,16 @@ public sealed class SessionController : IAsyncDisposable
         else
         {
             if (!_pttActive) _audio.StopCapture();
+            _audio.StopPlayback();
             await _conn.SendEnvelopeAsync(Envelope.Create("live.stop", new { }, _sessionId, _clock.Elapsed.TotalSeconds));
         }
-    }
-
-    public async Task InspectWithReaAsync(string path, string kind = "desktop")
-    {
-        if (!_conn.IsConnected || string.IsNullOrWhiteSpace(path))
-            return;
-        await _conn.SendEnvelopeAsync(Envelope.Create("rea.inspect", new
-        {
-            request_id = Guid.NewGuid().ToString("N")[..8],
-            path,
-            kind
-        }, _sessionId, _clock.Elapsed.TotalSeconds));
     }
 
     public async Task StopAsync()
     {
         _executor.ReleaseAll();
         _audio.StopCapture();
+        _audio.StopPlayback();
         _liveOn = false;
         if (_conn.IsConnected)
             await _conn.SendEnvelopeAsync(Envelope.Create("stop", new { }, _sessionId, _clock.Elapsed.TotalSeconds));
@@ -279,6 +321,7 @@ public sealed class SessionController : IAsyncDisposable
         _pttActive = down;
         if (down)
         {
+            _audio.StopPlayback(); // Immediate barge-in when PTT starts
             _audio.StartCapture();
             _ = _dispatcher.BeginInvoke(() => _overlay.SetStateLabel("Listening"));
         }
@@ -293,6 +336,7 @@ public sealed class SessionController : IAsyncDisposable
     {
         _executor.ReleaseAll();
         _audio.StopCapture();
+        _audio.StopPlayback();
         _liveOn = false;
         if (_conn.IsConnected)
             await _conn.SendEnvelopeAsync(Envelope.Create("computer.input.nack", new { reason }, _sessionId, _clock.Elapsed.TotalSeconds));
@@ -340,7 +384,7 @@ public sealed class SessionController : IAsyncDisposable
             {
                 var req = env.Payload<ConfirmRequestPayload>();
                 if (req is not null)
-                    _dispatcher.BeginInvoke(() => _overlay.ShowConfirmation(req));
+                    _ = _dispatcher.BeginInvoke(() => _overlay.ShowConfirmation(req));
                 break;
             }
 
@@ -348,12 +392,12 @@ public sealed class SessionController : IAsyncDisposable
             {
                 var ann = env.Payload<AnnotatePayload>();
                 if (ann is not null)
-                    _dispatcher.BeginInvoke(() => _overlay.AddAnnotation(ann));
+                    _ = _dispatcher.BeginInvoke(() => _overlay.AddAnnotation(ann));
                 break;
             }
 
             case "overlay.clear":
-                _dispatcher.BeginInvoke(() => _overlay.ClearAnnotations());
+                _ = _dispatcher.BeginInvoke(() => _overlay.ClearAnnotations());
                 break;
 
             case "overlay.style":
@@ -366,7 +410,7 @@ public sealed class SessionController : IAsyncDisposable
                     if (!string.IsNullOrWhiteSpace(style.Accent)) _settings.OverlayTheme.Accent = style.Accent;
                     if (style.Opacity > 0) _settings.OverlayTheme.Opacity = style.Opacity;
                     if (style.FontSize > 0) _settings.OverlayTheme.FontSize = style.FontSize;
-                    _dispatcher.BeginInvoke(() => _overlay.ApplyTheme(_settings.OverlayTheme));
+                    _ = _dispatcher.BeginInvoke(() => _overlay.ApplyTheme(_settings.OverlayTheme));
                 }
                 break;
             }
@@ -377,15 +421,41 @@ public sealed class SessionController : IAsyncDisposable
                 string? target = env.Data.TryGetProperty("target_app", out var ta) ? ta.GetString() : _settings.TargetApp;
                 _ = Task.Run(async () =>
                 {
-                    var (title, nodes, rects) = _uia.SnapshotForeground(target);
+                    var (title, visibleText, nodes, rects) = _uia.SnapshotForeground(target);
                     await _conn.SendEnvelopeAsync(Envelope.Create("ax.result", new
                     {
                         request_id = reqId,
                         window_title = title,
+                        visible_text = visibleText,
                         nodes,
                         target_rects = rects
                     }, _sessionId, _clock.Elapsed.TotalSeconds));
                 });
+                break;
+            }
+
+            case "profile.test.result":
+            {
+                bool ok = env.Data.TryGetProperty("ok", out var o) && o.GetBoolean();
+                double ms = env.Data.TryGetProperty("latency_ms", out var lm) ? lm.GetDouble() : 0.0;
+                string msg = env.Data.TryGetProperty("message", out var m) ? (m.GetString() ?? "") : "";
+                _ = _dispatcher.BeginInvoke(() => ProfileTestCompleted?.Invoke(ok, ms, msg));
+                break;
+            }
+
+            case "profile.models.result":
+            {
+                bool ok = env.Data.TryGetProperty("ok", out var o) && o.GetBoolean();
+                var models = new List<string>();
+                if (env.Data.TryGetProperty("models", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var el in arr.EnumerateArray())
+                    {
+                        if (el.GetString() is { } s) models.Add(s);
+                    }
+                }
+                string? err = env.Data.TryGetProperty("error", out var e) ? e.GetString() : null;
+                _ = _dispatcher.BeginInvoke(() => ModelsDiscovered?.Invoke(ok, models, err));
                 break;
             }
 
@@ -394,14 +464,14 @@ public sealed class SessionController : IAsyncDisposable
                 string role = env.Data.TryGetProperty("role", out var r) ? (r.GetString() ?? "agent") : "agent";
                 string text = env.Data.TryGetProperty("text", out var t) ? (t.GetString() ?? "") : "";
                 bool fin = env.Data.TryGetProperty("final", out var f) && f.GetBoolean();
-                _dispatcher.BeginInvoke(() => TranscriptReceived?.Invoke(role, text, fin));
+                _ = _dispatcher.BeginInvoke(() => TranscriptReceived?.Invoke(role, text, fin));
                 break;
             }
 
             case "agent.say":
             {
                 string text = env.Data.TryGetProperty("text", out var t) ? (t.GetString() ?? "") : "";
-                _dispatcher.BeginInvoke(() =>
+                _ = _dispatcher.BeginInvoke(() =>
                 {
                     _overlay.ShowBubble(text);
                     AgentSaid?.Invoke(text);
@@ -414,19 +484,15 @@ public sealed class SessionController : IAsyncDisposable
                 if (env.Data.TryGetProperty("tasks", out var arr))
                 {
                     var list = System.Text.Json.JsonSerializer.Deserialize<List<TaskDto>>(arr.GetRawText()) ?? [];
-                    _dispatcher.BeginInvoke(() => TasksUpdated?.Invoke(list));
+                    _ = _dispatcher.BeginInvoke(() => TasksUpdated?.Invoke(list));
                 }
                 break;
             }
 
-            case "rea.result":
-                _dispatcher.BeginInvoke(() => ReaInspectionResult?.Invoke(env.Data.GetRawText()));
-                break;
-
             case "error":
             {
                 string msg = env.Data.TryGetProperty("message", out var m) ? (m.GetString() ?? "Error") : "Error";
-                _dispatcher.BeginInvoke(() => StatusMessage?.Invoke(msg));
+                _ = _dispatcher.BeginInvoke(() => StatusMessage?.Invoke(msg));
                 break;
             }
         }

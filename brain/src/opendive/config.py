@@ -81,14 +81,6 @@ class OverlayConfig:
 
 
 @dataclass(slots=True)
-class ReaConfig:
-    enabled: bool = True
-    command: str = ""
-    allow_npx: bool = False
-    timeout_s: float = 30.0
-
-
-@dataclass(slots=True)
 class Config:
     host: str = "127.0.0.1"
     port: int = 8765
@@ -116,11 +108,13 @@ class Config:
     silence_end_ms: int = 650
 
     cursor_speed: str = "normal"
-    stt_backend: str = "fake"
+    stt_backend: str = "auto"
+    barge_in: bool = True
+    ocr_enabled: bool = True
+    ocr_backend: str = "auto"
 
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
-    rea: ReaConfig = field(default_factory=ReaConfig)
     profiles: list[ProfileConfig] = field(default_factory=list)
 
 
@@ -163,6 +157,14 @@ def load_config(path: str | Path | None = None) -> Config:
     cfg.lmstudio_base_url = str(prov.get("lmstudio_base_url", cfg.lmstudio_base_url))
     cfg.vllm_base_url = str(prov.get("vllm_base_url", cfg.vllm_base_url))
 
+    voice = raw.get("voice", {})
+    cfg.stt_backend = str(voice.get("stt", cfg.stt_backend))
+    cfg.barge_in = bool(voice.get("barge_in", cfg.barge_in))
+
+    ocr = raw.get("ocr", {})
+    cfg.ocr_enabled = bool(ocr.get("enabled", cfg.ocr_enabled))
+    cfg.ocr_backend = str(ocr.get("backend", cfg.ocr_backend))
+
     live = raw.get("live", {})
     cfg.live_provider = str(live.get("provider", cfg.live_provider))
     cfg.live_active_fps = float(live.get("active_fps", cfg.live_active_fps))
@@ -191,14 +193,6 @@ def load_config(path: str | Path | None = None) -> Config:
 
     cursor = raw.get("cursor", {})
     cfg.cursor_speed = str(cursor.get("speed", cfg.cursor_speed))
-
-    rea = raw.get("rea", {})
-    cfg.rea = ReaConfig(
-        enabled=bool(rea.get("enabled", cfg.rea.enabled)),
-        command=str(os.environ.get("REA_COMMAND", rea.get("command", cfg.rea.command))),
-        allow_npx=bool(rea.get("allow_npx", cfg.rea.allow_npx)),
-        timeout_s=float(rea.get("timeout_s", cfg.rea.timeout_s)),
-    )
 
     raw_profiles = raw.get("profiles", [])
     if isinstance(raw_profiles, list) and raw_profiles:

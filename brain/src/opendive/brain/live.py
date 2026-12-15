@@ -7,7 +7,6 @@ from typing import Any, Awaitable, Callable
 from ..commands import Command, parse_all
 from ..decide.base import Decider, step_done_question
 from ..providers.base import LiveEvent, RealtimeProvider, ToolSpec
-from ..rea.bridge import ReaBridge
 from ..safety.gate import SafetyGate
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
@@ -36,17 +35,18 @@ LIVE_TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         name="annotate",
-        description="Draw a visual overlay annotation (circle, box, arrow, text) on screen.",
+        description="Draw a visual overlay annotation (circle, box, arrow, text, spotlight) with optional step badge on screen.",
         parameters={
             "type": "object",
             "properties": {
-                "shape": {"type": "string", "enum": ["circle", "box", "arrow", "text"]},
+                "shape": {"type": "string", "enum": ["circle", "box", "arrow", "text", "spotlight"]},
                 "x": {"type": "number"},
                 "y": {"type": "number"},
                 "width": {"type": "number"},
                 "height": {"type": "number"},
                 "text": {"type": "string"},
                 "color": {"type": "string"},
+                "step": {"type": "integer"},
             },
             "required": ["shape", "x", "y", "width", "height"],
         },
@@ -58,15 +58,6 @@ LIVE_TOOLS: list[ToolSpec] = [
             "type": "object",
             "properties": {"question": {"type": "string"}},
             "required": ["question"],
-        },
-    ),
-    ToolSpec(
-        name="rea_inspect",
-        description="Inspect a Windows application directory or binary with morluto/rea (`rea-agents`).",
-        parameters={
-            "type": "object",
-            "properties": {"path": {"type": "string"}},
-            "required": ["path"],
         },
     ),
     ToolSpec(
@@ -105,7 +96,6 @@ class LiveSession:
         killswitch: KillSwitch,
         decider: Decider | None = None,
         tasks: TaskStore | None = None,
-        rea: ReaBridge | None = None,
         ui_nodes_fn: Callable[[], Awaitable[list[UiNode]]] | None = None,
         latest_frame_fn: Callable[[], Frame | None] | None = None,
         on_transcript: Callable[[str, str, bool], Awaitable[None]] | None = None,
@@ -118,7 +108,6 @@ class LiveSession:
         self.killswitch = killswitch
         self.decider = decider
         self.tasks = tasks or TaskStore()
-        self.rea = rea or ReaBridge()
         self.ui_nodes_fn = ui_nodes_fn
         self.latest_frame_fn = latest_frame_fn
         self.on_transcript = on_transcript
@@ -130,7 +119,7 @@ class LiveSession:
     async def start(self, system: str | None = None) -> None:
         sys_prompt = system or (
             "You are OpenDive Live for Windows. You watch the screen continuously and hear the user. "
-            "Use `find` before `act` when locating buttons, `annotate` to circle or explain UI elements, "
+            "Use `find` before `act` when locating buttons, `annotate` to circle, spotlight, or explain UI elements, "
             "and `say` for concise responses."
         )
         await self.provider.connect(sys_prompt, LIVE_TOOLS)
@@ -219,6 +208,7 @@ class LiveSession:
                     "height": float(args.get("height", 40)),
                     "text": args.get("text"),
                     "color": args.get("color"),
+                    "step": int(args["step"]) if args.get("step") is not None else None,
                     "ttl_ms": 8000,
                 },
                 "annotate",
@@ -236,11 +226,6 @@ class LiveSession:
                 images=[frame] if frame else None,
             )
             return {"ok": True, "done": bool(ans and ans[0].value), "probability": ans[0].probability if ans else None}
-
-        if name == "rea_inspect":
-            path = str(args.get("path", ""))
-            insp = await self.rea.inspect_desktop_application(path)
-            return insp.to_dict()
 
         if name == "say":
             text = str(args.get("text", ""))

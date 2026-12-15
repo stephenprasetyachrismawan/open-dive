@@ -23,12 +23,13 @@ public sealed class OverlayTheme
 public sealed class ScreenAnnotation
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
-    public string Shape { get; init; } = "circle"; // circle | box | arrow | text
+    public string Shape { get; init; } = "circle"; // circle | box | arrow | text | spotlight
     public double X { get; init; }
     public double Y { get; init; }
     public double Width { get; init; }
     public double Height { get; init; }
     public string? Text { get; init; }
     public string Color { get; init; } = "#FF06B6D4";
+    public int? StepNumber { get; init; }
     public DateTimeOffset ExpiresAt { get; init; }
 }

@@ -50,4 +50,39 @@ public class OverlayAndCaptureTests
         b[5] = 200;
         Assert.True(gate.Evaluate(b, 5.0).ShouldSend); // 6% > 5% diff
     }
+
+    [Fact]
+    public void ConfirmationCountdown_TicksProgressAndExpiresCleanly()
+    {
+        var cd = new ConfirmationCountdown("c_123", totalSeconds: 10.0);
+        Assert.Equal(1.0, cd.Progress, 3);
+        Assert.Equal(10, cd.RemainingWholeSeconds);
+        Assert.False(cd.IsExpired);
+
+        Assert.False(cd.Tick(4.2));
+        Assert.Equal(0.58, cd.Progress, 2);
+        Assert.Equal(6, cd.RemainingWholeSeconds);
+
+        Assert.True(cd.Tick(6.0));
+        Assert.True(cd.IsExpired);
+        Assert.Equal(0.0, cd.Progress, 3);
+        Assert.Equal(0, cd.RemainingWholeSeconds);
+    }
+
+    [Fact]
+    public void ScreenAnnotation_SupportsSpotlightAndStepBadge()
+    {
+        var ann = new ScreenAnnotation
+        {
+            Shape = "spotlight",
+            X = 100,
+            Y = 200,
+            Width = 140,
+            Height = 48,
+            Text = "Click Layer Mask",
+            StepNumber = 2
+        };
+        Assert.Equal("spotlight", ann.Shape);
+        Assert.Equal(2, ann.StepNumber);
+    }
 }

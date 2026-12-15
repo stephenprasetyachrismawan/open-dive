@@ -7,7 +7,6 @@ import websockets
 
 from opendive.capture.windows import FakeCapturer
 from opendive.config import Config
-from opendive.rea.bridge import ReaBridge
 from opendive.server.session import HEADER, BrainServer
 
 
@@ -15,20 +14,13 @@ from opendive.server.session import HEADER, BrainServer
 async def test_ws_server_session_roundtrip(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("OPENDIVE_CONTROL_FILE", str(tmp_path / "control.json"))
     cfg = Config(host="127.0.0.1", port=0, control_port=0, log_sessions=False, default_planner="fake:demo")
-
-    async def mock_rea_runner(cmd: list[str], timeout_s: float) -> tuple[int, str, str]:
-        if "inspect-desktop-application" in cmd:
-            return 0, json.dumps({"candidates": [{"family": "WPF"}], "files": []}), ""
-        return 0, json.dumps({"healthy": True, "version": "7.1.0"}), ""
-
-    rea = ReaBridge(cfg.rea, runner=mock_rea_runner, which=lambda n: "/usr/bin/rea" if n == "rea" else None)
-    server = BrainServer(cfg, rea=rea)
+    server = BrainServer(cfg)
     await server.start()
 
     try:
         uri = f"ws://127.0.0.1:{server.ws_port}/v1/session"
         async with websockets.connect(uri) as ws:
-            # 1. session.create
+            # 1. session.create -> session.ready advertises STT & OCR backends
             await ws.send(
                 json.dumps(
                     {
@@ -47,7 +39,8 @@ async def test_ws_server_session_roundtrip(tmp_path, monkeypatch: pytest.MonkeyP
             )
             ready = json.loads(await ws.recv())
             assert ready["type"] == "session.ready"
-            assert ready["data"]["rea_available"] is True
+            assert "stt_backend" in ready["data"]
+            assert "ocr_backend" in ready["data"]
 
             # 2. Binary JPEG frame + metadata
             frame = FakeCapturer().capture(ts=0.1)
@@ -64,29 +57,29 @@ async def test_ws_server_session_roundtrip(tmp_path, monkeypatch: pytest.MonkeyP
                 )
             )
 
-            # 3. REA inspection over WS
+            # 3. Profile connection test over WS using fake:demo
             await ws.send(
                 json.dumps(
                     {
-                        "type": "rea.inspect",
+                        "type": "profile.test",
                         "id": "3",
                         "session": ready["data"]["session"],
                         "ts": 0.2,
-                        "data": {"request_id": "r1", "path": "C:\\Apps\\Demo"},
+                        "data": {"request_id": "pt_1", "provider": "fake:demo"},
                     }
                 )
             )
-            seen = []
+            test_res = None
             for _ in range(4):
                 msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
-                seen.append(msg)
-                if msg["type"] == "rea.result":
+                if msg["type"] == "profile.test.result":
+                    test_res = msg
                     break
-            rea_msg = next(m for m in seen if m["type"] == "rea.result")
-            assert rea_msg["data"]["ok"] is True
-            assert rea_msg["data"]["inspection"]["families"] == ["WPF"]
+            assert test_res is not None
+            assert test_res["data"]["ok"] is True
+            assert test_res["data"]["request_id"] == "pt_1"
 
-            # 4. Run text task -> produces commands/annotations/agent.say
+            # 4. Run text task -> handles ax.query (with visible_text), overlay.annotate, computer.commands
             await ws.send(
                 json.dumps(
                     {
@@ -113,6 +106,7 @@ async def test_ws_server_session_roundtrip(tmp_path, monkeypatch: pytest.MonkeyP
                                 "data": {
                                     "request_id": msg["data"]["request_id"],
                                     "window_title": "Demo",
+                                    "visible_text": "Search button\nWelcome",
                                     "nodes": [
                                         {
                                             "path": [0, 1],

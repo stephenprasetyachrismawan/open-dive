@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using OpenDive.Core.Protocol;
@@ -9,25 +9,26 @@ using OpenDive.Core.Protocol;
 namespace OpenDive.Windows.Native;
 
 /// <summary>
-/// Built-in Windows UI Automation tree reader & Background action executor.
-/// Mirrors morluto/rea's Windows UIA contracts (path, role, patterns, password redaction)
-/// and acts as automatic fallback when rea-windows-x64.node is absent.
+/// Windows UI Automation tree reader, non-password visible-text extractor,
+/// and Background action executor.
 /// </summary>
 public sealed class WindowsUiAutomation
 {
-    public (string WindowTitle, List<UiNodeDto> Nodes, List<UiBoundsDto> TargetRects) SnapshotForeground(
+    public (string WindowTitle, string VisibleText, List<UiNodeDto> Nodes, List<UiBoundsDto> TargetRects) SnapshotForeground(
         string? targetAppName = null,
         int maxNodes = 220)
     {
         var nodes = new List<UiNodeDto>();
         var targetRects = new List<UiBoundsDto>();
+        var textLines = new List<string>();
+        var seenText = new HashSet<string>(StringComparer.Ordinal);
         string title = string.Empty;
 
         try
         {
             IntPtr hwnd = FindTargetWindow(targetAppName);
             if (hwnd == IntPtr.Zero)
-                return (title, nodes, targetRects);
+                return (title, string.Empty, nodes, targetRects);
 
             title = Win32Interop.ReadWindowTitle(hwnd);
             if (Win32Interop.GetWindowRect(hwnd, out var wr))
@@ -43,16 +44,24 @@ public sealed class WindowsUiAutomation
 
             var root = AutomationElement.FromHandle(hwnd);
             if (root is null)
-                return (title, nodes, targetRects);
+                return (title, string.Empty, nodes, targetRects);
 
-            WalkElement(root, [0], nodes, maxNodes);
+            WalkElement(root, [0], nodes, textLines, seenText, maxNodes);
         }
         catch
         {
             // Keep UIA queries strictly non-fatal on hung or disappearing windows.
         }
 
-        return (title, nodes, targetRects);
+        var sb = new StringBuilder();
+        foreach (var line in textLines)
+        {
+            if (sb.Length + line.Length + 1 > 3000)
+                break;
+            if (sb.Length > 0) sb.Append('\n');
+            sb.Append(line);
+        }
+        return (title, sb.ToString(), nodes, targetRects);
     }
 
     public static IntPtr FindTargetWindow(string? targetAppName)
@@ -88,7 +97,13 @@ public sealed class WindowsUiAutomation
         return found != IntPtr.Zero ? found : Win32Interop.GetForegroundWindow();
     }
 
-    private static void WalkElement(AutomationElement element, List<int> path, List<UiNodeDto> outNodes, int maxNodes)
+    private static void WalkElement(
+        AutomationElement element,
+        List<int> path,
+        List<UiNodeDto> outNodes,
+        List<string> textLines,
+        HashSet<string> seenText,
+        int maxNodes)
     {
         if (outNodes.Count >= maxNodes)
             return;
@@ -103,11 +118,29 @@ public sealed class WindowsUiAutomation
             return;
         }
 
-        // Redact password fields unconditionally (parity with REA & Freefall privacy rules).
+        // Redact password fields unconditionally.
         object? value = null;
         if (!cur.IsPassword && element.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) && vpObj is ValuePattern vp)
         {
             try { value = vp.Current.Value; } catch { }
+        }
+
+        if (!cur.IsPassword)
+        {
+            if (!string.IsNullOrWhiteSpace(cur.Name))
+                AddUniqueText(cur.Name, textLines, seenText);
+            if (value is string sVal && !string.IsNullOrWhiteSpace(sVal))
+                AddUniqueText(sVal, textLines, seenText);
+            else if (element.TryGetCurrentPattern(TextPattern.Pattern, out var tpObj) && tpObj is TextPattern tp)
+            {
+                try
+                {
+                    string docText = tp.DocumentRange.GetText(600);
+                    if (!string.IsNullOrWhiteSpace(docText))
+                        AddUniqueText(docText, textLines, seenText);
+                }
+                catch { }
+            }
         }
 
         var actions = new List<string>();
@@ -144,10 +177,19 @@ public sealed class WindowsUiAutomation
         while (children is not null && outNodes.Count < maxNodes)
         {
             var nextPath = new List<int>(path) { childIdx++ };
-            WalkElement(children, nextPath, outNodes, maxNodes);
+            WalkElement(children, nextPath, outNodes, textLines, seenText, maxNodes);
             try { children = TreeWalker.ControlViewWalker.GetNextSibling(children); }
             catch { break; }
         }
+    }
+
+    private static void AddUniqueText(string raw, List<string> lines, HashSet<string> seen)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0 || trimmed.Length > 400)
+            return;
+        if (seen.Add(trimmed))
+            lines.Add(trimmed);
     }
 
     public (bool Ok, string? Error) ClickAtPoint(double screenX, double screenY, string? targetAppName = null)

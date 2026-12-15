@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -26,6 +27,10 @@ public sealed class FloatingPanelWindow : Window
     private readonly StackPanel _tasksPanel;
     private readonly Ellipse _orbDot;
     private readonly Button _stopBtn;
+    private readonly Border _sharedChip;
+    private readonly TextBlock _sharedChipLabel;
+
+    private IntPtr _sharedHwnd = IntPtr.Zero;
 
     public event Action? SettingsRequested;
 
@@ -33,7 +38,7 @@ public sealed class FloatingPanelWindow : Window
     {
         _controller = controller;
         Title = "OpenDive";
-        Width = 470;
+        Width = 480;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -56,7 +61,7 @@ public sealed class FloatingPanelWindow : Window
 
         var root = new StackPanel { Orientation = Orientation.Vertical };
 
-        // Top bar: draggable header, orb dot, profile picker, live toggle, settings
+        // Top bar: draggable header, orb dot, live toggle, window picker, settings, hide
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
         header.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
 
@@ -81,15 +86,37 @@ public sealed class FloatingPanelWindow : Window
             CaretBrush = Brushes.Cyan
         };
 
-        var shareBtn = MakeIconButton("Window", "Share active window with next question");
-        shareBtn.Click += async (_, _) =>
+        _sharedChipLabel = new TextBlock { FontSize = 11.5, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        var clearShareBtn = new Button
         {
-            string q = string.IsNullOrWhiteSpace(_inputBox.Text) ? "What can you see in this window?" : _inputBox.Text;
-            _inputBox.Clear();
-            await _controller.ShareActiveWindowQuestionAsync(q);
+            Content = "×",
+            Padding = new Thickness(6, 0, 4, 0),
+            Background = Brushes.Transparent,
+            Foreground = Brushes.LightGray,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand
+        };
+        clearShareBtn.Click += (_, _) => ClearSharedWindow();
+        var chipRow = new StackPanel { Orientation = Orientation.Horizontal };
+        chipRow.Children.Add(_sharedChipLabel);
+        chipRow.Children.Add(clearShareBtn);
+        _sharedChip = new Border
+        {
+            Child = chipRow,
+            Padding = new Thickness(8, 3, 6, 3),
+            Margin = new Thickness(0, 0, 0, 6),
+            CornerRadius = new CornerRadius(10),
+            Background = OverlayWindow.ParseBrush("#FF1E293B", Colors.DarkSlateGray),
+            BorderBrush = OverlayWindow.ParseBrush("#FF06B6D4", Colors.Cyan),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Visibility = Visibility.Collapsed
         };
 
-        var settingsBtn = MakeIconButton("⚙", "Open Settings & REA Inspector");
+        var shareBtn = MakeIconButton("Window", "Pick an open window to attach to your question");
+        shareBtn.Click += (_, _) => OpenWindowPicker();
+
+        var settingsBtn = MakeIconButton("⚙", "OpenDive Settings");
         settingsBtn.Click += (_, _) => SettingsRequested?.Invoke();
 
         var hideBtn = MakeIconButton("✕", "Hide panel (Ctrl+Space to reopen)");
@@ -107,6 +134,7 @@ public sealed class FloatingPanelWindow : Window
         header.Children.Add(rightControls);
         header.Children.Add(leftTitle);
         root.Children.Add(header);
+        root.Children.Add(_sharedChip);
 
         // Prompt input row
         var inputRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
@@ -138,20 +166,12 @@ public sealed class FloatingPanelWindow : Window
         _inputBox.KeyDown += async (_, e) =>
         {
             if (e.Key == Key.Enter && !string.IsNullOrWhiteSpace(_inputBox.Text))
-            {
-                string txt = _inputBox.Text;
-                _inputBox.Clear();
-                await _controller.SubmitTextAsync(txt);
-            }
+                await SubmitCurrentInputAsync();
         };
         sendBtn.Click += async (_, _) =>
         {
-            if (!string.IsNullOrWhiteSpace(_inputBox.Text))
-            {
-                string txt = _inputBox.Text;
-                _inputBox.Clear();
-                await _controller.SubmitTextAsync(txt);
-            }
+            if (!string.IsNullOrWhiteSpace(_inputBox.Text) || _sharedHwnd != IntPtr.Zero)
+                await SubmitCurrentInputAsync();
         };
 
         inputRow.Children.Add(_stopBtn);
@@ -182,7 +202,7 @@ public sealed class FloatingPanelWindow : Window
             }
         };
 
-        _profileBox = new ComboBox { Width = 230 };
+        _profileBox = new ComboBox { Width = 240 };
         RefreshProfiles();
         _profileBox.SelectionChanged += (_, _) =>
         {
@@ -220,6 +240,43 @@ public sealed class FloatingPanelWindow : Window
         _controller.AgentSaid += msg => _statusLabel.Text = msg.Length > 48 ? msg[..48] + "…" : msg;
         _controller.StatusMessage += msg => _statusLabel.Text = msg;
         _controller.TasksUpdated += RenderTasks;
+    }
+
+    private void OpenWindowPicker()
+    {
+        var candidates = _controller.GetOpenWindowsWithThumbnails();
+        if (candidates.Count == 0)
+        {
+            MessageBox.Show("No visible application windows found.", "OpenDive");
+            return;
+        }
+        var picker = new WindowPickerWindow(candidates) { Owner = this };
+        if (picker.ShowDialog() == true && picker.SelectedWindow is { } win)
+        {
+            _sharedHwnd = win.Hwnd;
+            _sharedChipLabel.Text = $"Shared: {win.Title}";
+            _sharedChip.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ClearSharedWindow()
+    {
+        _sharedHwnd = IntPtr.Zero;
+        _sharedChip.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task SubmitCurrentInputAsync()
+    {
+        string text = string.IsNullOrWhiteSpace(_inputBox.Text)
+            ? "What can you see in this window?"
+            : _inputBox.Text.Trim();
+        _inputBox.Clear();
+        var hwnd = _sharedHwnd;
+        ClearSharedWindow();
+        if (hwnd != IntPtr.Zero)
+            await _controller.ShareWindowQuestionAsync(hwnd, text);
+        else
+            await _controller.SubmitTextAsync(text);
     }
 
     public void RefreshProfiles()

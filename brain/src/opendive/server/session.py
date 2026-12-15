@@ -7,22 +7,24 @@ import json
 import os
 import secrets
 import struct
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from websockets.asyncio.server import Server, ServerConnection, serve
 
-from ..audio.stt import SttBackend, make_stt
+from ..audio.stt import SttBackend, detect_stt_backend, make_stt
 from ..brain.live import LiveSession
 from ..brain.loop import Brain, BrainConfig
+from ..capture.ocr import LocalOcrEngine, detect_ocr_backend
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..config import Config, default_data_dir
 from ..decide import Question, get_decider
-from ..privacy import FrameGuard
+from ..privacy import FrameGuard, is_sensitive_window
 from ..providers import get_provider, get_realtime_provider
-from ..rea.bridge import ReaBridge
+from ..providers.openai_compatible import discover_models
 from ..safety.gate import SafetyGate
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
@@ -42,7 +44,13 @@ def control_file_path(port: int) -> Path:
 
 
 class Session:
-    def __init__(self, cfg: Config, ws: ServerConnection | None = None, *, rea: ReaBridge | None = None) -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        ws: ServerConnection | None = None,
+        *,
+        ocr: LocalOcrEngine | None = None,
+    ) -> None:
         self.cfg = cfg
         self.ws = ws
         self.local = ws is None
@@ -51,8 +59,8 @@ class Session:
         self.ring = FrameRing(cfg.ring_size)
         self.tasks = TaskStore()
         self.killswitch = KillSwitch(escape_window_s=cfg.safety.escape_kill_window_s)
-        self.rea = rea or ReaBridge(cfg.rea)
         self.stt: SttBackend = make_stt(cfg.stt_backend)
+        self.ocr: LocalOcrEngine | None = ocr or (LocalOcrEngine(backend=cfg.ocr_backend) if cfg.ocr_enabled else None)
 
         self.mode = "dry-run"
         self.modes = {"dry-run"}
@@ -71,6 +79,7 @@ class Session:
         self._active_task: asyncio.Task[Any] | None = None
         self._live: LiveSession | None = None
         self._latest_nodes: list[UiNode] = []
+        self._visible_text: str = ""
         self._target_rects: list[Rect] = []
         self._window_title: str | None = None
         self._guard = FrameGuard()
@@ -188,14 +197,13 @@ class Session:
             self.capabilities = {str(c) for c in (data.get("capabilities") or [])}
             self.target_app = data.get("target_app")
             self._guard = FrameGuard(self.target_app)
-            rea_status = await self.rea.check_availability()
             await self.emit(
                 "session.ready",
                 session=self.id,
                 mode=self.mode,
                 modes=sorted(self.modes),
-                rea_available=rea_status.available,
-                rea_windows_native_ui=rea_status.windows_native_ui,
+                stt_backend=detect_stt_backend(),
+                ocr_backend=detect_ocr_backend(),
             )
             await self.set_label("Idle")
             return
@@ -213,7 +221,11 @@ class Session:
         if kind == "input.audio.end":
             pcm = bytes(self._audio_buf)
             self._audio_buf.clear()
-            text = await self.stt.transcribe(pcm)
+            try:
+                text = await self.stt.transcribe(pcm)
+            except Exception as exc:
+                await self.emit("error", code="stt_failed", message=str(exc))
+                return
             if text:
                 await self.emit("live.transcript", role="user", text=text, final=True)
                 await self.start_task(text)
@@ -269,6 +281,7 @@ class Session:
         if kind == "ax.result":
             req_id = str(data.get("request_id", ""))
             self._window_title = data.get("window_title")
+            self._visible_text = str(data.get("visible_text") or "")
             raw_nodes = data.get("nodes") or []
             nodes: list[UiNode] = []
             for raw_n in raw_nodes:
@@ -302,17 +315,40 @@ class Session:
             self._resolve(f"ax:{req_id}", nodes)
             return
 
-        if kind == "rea.inspect":
-            req_id = str(data.get("request_id", "rea_1"))
-            target_path = str(data.get("path", ""))
-            insp_kind = str(data.get("kind", "desktop"))
-            if insp_kind == "js":
-                res = await self.rea.analyze_javascript_application(target_path)
-            elif insp_kind == "managed":
-                res = await self.rea.inspect_managed_artifact(target_path)
-            else:
-                res = await self.rea.inspect_desktop_application(target_path)
-            await self.emit("rea.result", request_id=req_id, ok=res.ok, inspection=res.to_dict())
+        if kind == "profile.test":
+            req_id = str(data.get("request_id", "pt_1"))
+            spec = str(data.get("provider", self.cfg.default_planner))
+            endpoint = data.get("endpoint")
+            t0 = time.perf_counter()
+            try:
+                prov = get_provider(spec, config=self.cfg, base_url=endpoint)
+                ok, reply = await prov.test_connection()
+            except Exception as exc:
+                ok, reply = False, str(exc)
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            await self.emit(
+                "profile.test.result",
+                request_id=req_id,
+                ok=ok,
+                latency_ms=latency_ms,
+                message=reply,
+            )
+            return
+
+        if kind == "profile.discover_models":
+            req_id = str(data.get("request_id", "pm_1"))
+            endpoint = str(data.get("endpoint") or self.cfg.ollama_base_url)
+            try:
+                models = await discover_models(endpoint)
+                await self.emit("profile.models.result", request_id=req_id, ok=True, models=models)
+            except Exception as exc:
+                await self.emit(
+                    "profile.models.result",
+                    request_id=req_id,
+                    ok=False,
+                    models=[],
+                    error=str(exc),
+                )
             return
 
         if kind == "live.start":
@@ -380,6 +416,11 @@ class Session:
         )
         return res if isinstance(res, list) else self._latest_nodes
 
+    async def _get_visible_text(self) -> str:
+        if is_sensitive_window(self._window_title):
+            return ""
+        return self._visible_text
+
     def _build_brain(self, provider_spec: str | None = None, decider_spec: str | None = None) -> Brain:
         provider = get_provider(provider_spec or self.cfg.default_planner, config=self.cfg)
         decider = get_decider(decider_spec or self.cfg.default_decider, config=self.cfg)
@@ -422,6 +463,8 @@ class Session:
                 coordinate_space=self.cfg.coordinate_space,
             ),
             ui_nodes_fn=self._query_ax_nodes,
+            visible_text_fn=self._get_visible_text,
+            ocr=self.ocr,
             on_label=self.set_label,
             on_say=lambda txt: self.emit("agent.say", text=txt),
         )
@@ -489,7 +532,6 @@ class Session:
             gate=gate,
             killswitch=self.killswitch,
             tasks=self.tasks,
-            rea=self.rea,
             ui_nodes_fn=self._query_ax_nodes,
             latest_frame_fn=self.ring.newest,
             on_transcript=lambda r, t, f: self.emit("live.transcript", role=r, text=t, final=f),
@@ -613,25 +655,15 @@ class Session:
                     for a in ans
                 ]
             }
-        if op == "rea_inspect":
-            path = str(args.get("path", ""))
-            kind = str(args.get("kind", "desktop"))
-            if kind == "js":
-                insp = await self.rea.analyze_javascript_application(path)
-            elif kind == "managed":
-                insp = await self.rea.inspect_managed_artifact(path)
-            else:
-                insp = await self.rea.inspect_desktop_application(path)
-            return insp.to_dict()
         raise ValueError(f"Unknown operation {op!r}")
 
 
 class BrainServer:
     """Hosts the WebSocket session endpoint and an authenticated loopback TCP control bridge."""
 
-    def __init__(self, cfg: Config, *, rea: ReaBridge | None = None) -> None:
+    def __init__(self, cfg: Config, *, ocr: LocalOcrEngine | None = None) -> None:
         self.cfg = cfg
-        self.rea = rea or ReaBridge(cfg.rea)
+        self.ocr = ocr
         self.active_session: Session | None = None
         self.control_token = secrets.token_hex(32)
         self.ws_server: Server | None = None
@@ -640,7 +672,7 @@ class BrainServer:
         self.control_port = cfg.control_port
 
     async def _ws_handler(self, ws: ServerConnection) -> None:
-        session = Session(self.cfg, ws=ws, rea=self.rea)
+        session = Session(self.cfg, ws=ws, ocr=self.ocr)
         self.active_session = session
         try:
             async for message in ws:
@@ -664,7 +696,7 @@ class BrainServer:
                 await writer.drain()
                 return
             if self.active_session is None:
-                self.active_session = Session(self.cfg, ws=None, rea=self.rea)
+                self.active_session = Session(self.cfg, ws=None, ocr=self.ocr)
             val = await self.active_session.call(str(req.get("op", "")), **(req.get("args") or {}))
             writer.write((json.dumps({"value": val}) + "\n").encode("utf-8"))
             await writer.drain()

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,14 +9,14 @@ using OpenDive.Windows.Native;
 namespace OpenDive.Windows.UI;
 
 /// <summary>
-/// Pure-C# multi-tab Settings window: Personal AI + Credential Vault, Overlay & Cursor Speed,
-/// Safety & Drive Consent, and morluto/rea Desktop Inspector.
+/// Pure-C# 3-tab Settings window:
+///   1. Personal AI & Credential Vault (with Test Connection & Ollama Model Discovery)
+///   2. Overlay Theme & Cursor Speed
+///   3. Windows Safety & Execution Controls
 /// </summary>
 public sealed class SettingsWindow : Window
 {
     private readonly SessionController _controller;
-    private readonly TextBox _reaPathBox;
-    private readonly TextBox _reaOutputBox;
 
     public event Action? ProfilesChanged;
 
@@ -33,33 +32,40 @@ public sealed class SettingsWindow : Window
 
         var tabs = new TabControl { Margin = new Thickness(12) };
 
-        // Tab 1: Personal AI & Credential Manager
+        // Tab 1: Personal AI & Credential Manager + Test Connection + Discover Models
         var aiStack = new StackPanel { Margin = new Thickness(12) };
         aiStack.Children.Add(HeaderText("Personal AI & API Keys (Stored in Windows Credential Manager)"));
+
         var profileCombo = new ComboBox { ItemsSource = _controller.Settings.Profiles, DisplayMemberPath = nameof(AiProfileMeta.Name), Margin = new Thickness(0, 6, 0, 8) };
         profileCombo.SelectedItem = _controller.Settings.GetActiveProfile();
-        var modelBox = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
+
+        var modelCombo = new ComboBox { IsEditable = true, Margin = new Thickness(0, 4, 0, 8) };
         var endpointBox = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
         var keyBox = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
-        var vaultNote = new TextBlock { FontSize = 11, Foreground = Brushes.LightGray, Text = "CLI subscriptions (cli-claude, cli-codex, cli-agy, cli-opencode, cli-gemini) use your local CLI login." };
+        var testStatusLabel = new TextBlock { FontSize = 11.5, Foreground = Brushes.LightGray, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var vaultNote = new TextBlock { FontSize = 11, Foreground = Brushes.LightGray, Margin = new Thickness(0, 4, 0, 8), Text = "CLI subscriptions (cli-claude, cli-codex, cli-agy, cli-opencode, cli-gemini) use your local CLI login." };
 
         void SyncProfileFields()
         {
             if (profileCombo.SelectedItem is AiProfileMeta p)
             {
-                modelBox.Text = p.Model;
+                modelCombo.Text = p.Model;
                 endpointBox.Text = p.Endpoint ?? string.Empty;
             }
         }
         SyncProfileFields();
         profileCombo.SelectionChanged += (_, _) => SyncProfileFields();
 
-        var saveAiBtn = new Button { Content = "Save & Activate Profile", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        var saveAiBtn = new Button { Content = "Save & Activate", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0), Background = OverlayWindow.ParseBrush("#FF06B6D4", Colors.Cyan), Foreground = Brushes.Black, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0) };
+        var testConnBtn = new Button { Content = "Test Connection", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var discoverBtn = new Button { Content = "Discover Models", Padding = new Thickness(12, 6, 12, 6) };
+
         saveAiBtn.Click += async (_, _) =>
         {
             if (profileCombo.SelectedItem is AiProfileMeta p)
             {
-                p.Model = modelBox.Text.Trim();
+                p.Model = modelCombo.Text.Trim();
                 p.Endpoint = string.IsNullOrWhiteSpace(endpointBox.Text) ? null : endpointBox.Text.Trim();
                 _controller.Settings.ActiveProfileId = p.Id;
                 if (!string.IsNullOrWhiteSpace(keyBox.Password))
@@ -70,20 +76,68 @@ public sealed class SettingsWindow : Window
                 _controller.Settings.Save();
                 await _controller.UpdateClientStateAsync();
                 ProfilesChanged?.Invoke();
-                MessageBox.Show("Profile saved.", "OpenDive");
+                testStatusLabel.Foreground = Brushes.LightGreen;
+                testStatusLabel.Text = $"Saved & activated {p.Name}.";
             }
         };
+
+        testConnBtn.Click += async (_, _) =>
+        {
+            if (profileCombo.SelectedItem is AiProfileMeta p)
+            {
+                string m = modelCombo.Text.Trim();
+                string spec = string.IsNullOrWhiteSpace(m) ? p.Provider : $"{p.Provider}:{m}";
+                string? ep = string.IsNullOrWhiteSpace(endpointBox.Text) ? p.Endpoint : endpointBox.Text.Trim();
+                testStatusLabel.Foreground = Brushes.LightGray;
+                testStatusLabel.Text = $"Testing {spec}...";
+                await _controller.TestProfileAsync(spec, ep);
+            }
+        };
+
+        discoverBtn.Click += async (_, _) =>
+        {
+            string ep = string.IsNullOrWhiteSpace(endpointBox.Text) ? "http://127.0.0.1:11434/v1" : endpointBox.Text.Trim();
+            testStatusLabel.Foreground = Brushes.LightGray;
+            testStatusLabel.Text = $"Discovering models at {ep}...";
+            await _controller.DiscoverModelsAsync(ep);
+        };
+
+        _controller.ProfileTestCompleted += (ok, ms, msg) =>
+        {
+            testStatusLabel.Foreground = ok ? Brushes.LightGreen : Brushes.IndianRed;
+            testStatusLabel.Text = ok ? $"OK ({ms:0} ms): {msg}" : $"Failed: {msg}";
+        };
+
+        _controller.ModelsDiscovered += (ok, models, err) =>
+        {
+            if (!ok)
+            {
+                testStatusLabel.Foreground = Brushes.IndianRed;
+                testStatusLabel.Text = $"Discovery failed: {err}";
+                return;
+            }
+            modelCombo.ItemsSource = models;
+            if (models.Count > 0)
+                modelCombo.Text = models[0];
+            testStatusLabel.Foreground = Brushes.LightGreen;
+            testStatusLabel.Text = $"Found {models.Count} model(s).";
+        };
+
+        actionRow.Children.Add(saveAiBtn);
+        actionRow.Children.Add(testConnBtn);
+        actionRow.Children.Add(discoverBtn);
 
         aiStack.Children.Add(new TextBlock { Text = "Active Profile:" });
         aiStack.Children.Add(profileCombo);
         aiStack.Children.Add(new TextBlock { Text = "Model ID:" });
-        aiStack.Children.Add(modelBox);
-        aiStack.Children.Add(new TextBlock { Text = "Endpoint URL (Ollama / Custom):" });
+        aiStack.Children.Add(modelCombo);
+        aiStack.Children.Add(new TextBlock { Text = "Endpoint URL (Ollama / LM Studio / Custom):" });
         aiStack.Children.Add(endpointBox);
         aiStack.Children.Add(new TextBlock { Text = "API Key (saved securely in Credential Manager):" });
         aiStack.Children.Add(keyBox);
         aiStack.Children.Add(vaultNote);
-        aiStack.Children.Add(saveAiBtn);
+        aiStack.Children.Add(actionRow);
+        aiStack.Children.Add(testStatusLabel);
         tabs.Items.Add(new TabItem { Header = "Personal AI", Content = aiStack });
 
         // Tab 2: Overlay Colors & Cursor Speed
@@ -138,24 +192,6 @@ public sealed class SettingsWindow : Window
         safeStack.Children.Add(targetBox);
         safeStack.Children.Add(saveSafeBtn);
         tabs.Items.Add(new TabItem { Header = "Safety", Content = safeStack });
-
-        // Tab 4: morluto/rea App Inspector
-        var reaStack = new StackPanel { Margin = new Thickness(12) };
-        reaStack.Children.Add(HeaderText("morluto/rea (rea-agents) Windows App Inspector"));
-        _reaPathBox = new TextBox { Text = @"C:\Program Files", Margin = new Thickness(0, 6, 0, 8) };
-        var inspectBtn = new Button { Content = "Inspect Desktop App via REA", Padding = new Thickness(12, 6, 12, 6), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-        _reaOutputBox = new TextBox { IsReadOnly = true, AcceptsReturn = true, Height = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap };
-        inspectBtn.Click += async (_, _) =>
-        {
-            _reaOutputBox.Text = "Inspecting via morluto/rea...";
-            await _controller.InspectWithReaAsync(_reaPathBox.Text.Trim());
-        };
-        _controller.ReaInspectionResult += json => _reaOutputBox.Text = json;
-
-        reaStack.Children.Add(_reaPathBox);
-        reaStack.Children.Add(inspectBtn);
-        reaStack.Children.Add(_reaOutputBox);
-        tabs.Items.Add(new TabItem { Header = "REA Inspector", Content = reaStack });
 
         Content = tabs;
     }

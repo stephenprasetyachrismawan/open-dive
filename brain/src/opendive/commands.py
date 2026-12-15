@@ -12,7 +12,7 @@ COORDINATE_SPACES = {PIXELS, NORM1000}
 GRID = 1000
 
 MOUSE_BUTTONS = {"left", "right", "middle"}
-ANNOTATE_SHAPES = {"circle", "box", "arrow", "text"}
+ANNOTATE_SHAPES = {"circle", "box", "arrow", "text", "spotlight"}
 CURSOR_SPEEDS = {"slow", "normal", "fast", "instant"}
 
 MUTATING = {
@@ -217,6 +217,7 @@ def parse_line(
                 return Rejected(raw, err, index)
             label: str | None = None
             color: str | None = None
+            step: int | None = None
             ttl_ms = 8000
             for tok in rest[5:]:
                 m = _KV_RE.match(tok)
@@ -228,11 +229,26 @@ def parse_line(
                         ttl_ms = max(250, min(60_000, int(v)))
                     elif k == "label":
                         label = v
+                    elif k == "step":
+                        parsed_step = int(v)
+                        if parsed_step < 1 or parsed_step > 99:
+                            return Rejected(raw, "step must be between 1 and 99", index)
+                        step = parsed_step
                 elif label is None:
                     label = tok
             return Command(
                 "annotate",
-                {"shape": shape, "x": x, "y": y, "width": w, "height": h, "text": label, "color": color, "ttl_ms": ttl_ms},
+                {
+                    "shape": shape,
+                    "x": x,
+                    "y": y,
+                    "width": w,
+                    "height": h,
+                    "text": label,
+                    "color": color,
+                    "step": step,
+                    "ttl_ms": ttl_ms,
+                },
                 raw,
                 index,
             )

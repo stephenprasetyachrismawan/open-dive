@@ -41,6 +41,7 @@ class WireSink:
                     "height": cmd.args.get("height", 40),
                     "text": cmd.args.get("text"),
                     "color": cmd.args.get("color"),
+                    "step": cmd.args.get("step"),
                     "ttl_ms": cmd.args.get("ttl_ms", 8000),
                 },
             )

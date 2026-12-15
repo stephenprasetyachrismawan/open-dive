@@ -152,17 +152,19 @@ def build(
 
     @server.tool()
     async def opendive_annotate(
-        shape: Literal["circle", "box", "arrow", "text"],
+        shape: Literal["circle", "box", "arrow", "text", "spotlight"],
         x: float,
         y: float,
         width: float,
         height: float,
         text: str = "",
         color: str = "#06B6D4",
+        step: int | None = None,
     ) -> dict[str, Any]:
-        """Draw a Skydive visual overlay annotation on the Windows screen."""
+        """Draw a Skydive visual overlay annotation or spotlight on the Windows screen."""
         label_part = f' "{text}"' if text else ""
-        line = f"annotate {shape} {x} {y} {width} {height}{label_part} color={color}"
+        step_part = f" step={step}" if step is not None and step > 0 else ""
+        line = f"annotate {shape} {x} {y} {width} {height}{label_part}{step_part} color={color}"
         return await bridge.call("act", lines=line)
 
     @server.tool()
@@ -173,14 +175,6 @@ def build(
             questions=[q.model_dump() for q in questions],
             text=text,
         )
-
-    @server.tool()
-    async def opendive_rea_inspect(
-        path: str,
-        kind: Literal["desktop", "js", "managed"] = "desktop",
-    ) -> dict[str, Any]:
-        """Inspect a Windows desktop app directory or executable via morluto/rea (`rea-agents`)."""
-        return await bridge.call("rea_inspect", path=path, kind=kind)
 
     @server.tool()
     async def opendive_stop() -> dict[str, Any]:

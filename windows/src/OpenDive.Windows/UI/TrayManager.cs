@@ -19,7 +19,7 @@ public sealed class TrayManager : IDisposable
     {
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Show / Hide OpenDive (Ctrl+Space)", null, (_, _) => togglePanel());
-        menu.Items.Add("Settings & REA Inspector...", null, (_, _) => openSettings());
+        menu.Items.Add("Settings...", null, (_, _) => openSettings());
         menu.Items.Add("Stop Agent (Esc×2)", null, (_, _) => stopAgent());
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Quit OpenDive", null, (_, _) => quitApp());

@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol, TextIO
 
+from ..capture.ocr import LocalOcrEngine
 from ..clock import ActionTiming, SessionClock
 from ..commands import Command, LineParser, Rejected, coordinate_space
 from ..decide.base import Decider, step_done_question
@@ -83,6 +84,8 @@ class Brain:
         printer: Printer | Callable[[str], None] | None = None,
         intent_router: IntentRouter | None = None,
         ui_nodes_fn: Callable[[], Awaitable[list[UiNode]]] | None = None,
+        visible_text_fn: Callable[[], Awaitable[str]] | None = None,
+        ocr: LocalOcrEngine | None = None,
         on_label: Callable[[str], Awaitable[None]] | None = None,
         on_say: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
@@ -99,6 +102,8 @@ class Brain:
         self.printer = printer or Printer(clock)
         self.intent_router = intent_router or IntentRouter()
         self.ui_nodes_fn = ui_nodes_fn
+        self.visible_text_fn = visible_text_fn
+        self.ocr = ocr
         self.on_label = on_label
         self.on_say = on_say
 
@@ -272,7 +277,18 @@ class Brain:
             await self._set_label("Thinking")
             frame = await self.ring.wait_first(timeout=2.0)
             ui_nodes = await self.ui_nodes_fn() if self.ui_nodes_fn else []
-            ctx = build_context(request, frame=frame, history=history, ui_nodes=ui_nodes, turn=turn)
+            visible_text = await self.visible_text_fn() if self.visible_text_fn else ""
+            named_count = sum(1 for n in ui_nodes if n.title and n.title.strip())
+            if not visible_text.strip() and named_count < 5 and self.ocr is not None and frame is not None:
+                visible_text = await self.ocr.extract_text(frame.jpeg)
+            ctx = build_context(
+                request,
+                frame=frame,
+                history=history,
+                ui_nodes=ui_nodes,
+                visible_text=visible_text,
+                turn=turn,
+            )
             t_obs = frame.ts if frame else self.clock.now()
 
             parser = LineParser(

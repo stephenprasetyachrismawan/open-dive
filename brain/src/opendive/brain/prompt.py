@@ -24,7 +24,7 @@ def system_prompt(coordinate_space: str = "pixels") -> str:
         '  type "text"\n'
         "  press KEY[+KEY]   (e.g. ctrl+f, enter, alt+tab)\n"
         "  wait MS\n"
-        "  annotate circle|box|arrow|text X Y W H \"label\" color=#06B6D4\n"
+        '  annotate circle|box|arrow|text|spotlight X Y W H "label" [step=1] [color=#06B6D4]\n'
         "  clear_annotations\n"
         "  style bg=#E6101828 fg=#FFF8FAFC accent=#FF06B6D4\n"
         "  speed slow|normal|fast|instant\n"
@@ -40,6 +40,7 @@ def build_context(
     frame: Frame | None,
     history: list[str],
     ui_nodes: list[UiNode] | None = None,
+    visible_text: str | None = None,
     turn: int = 1,
 ) -> str:
     lines = [f"Turn: {turn}", f"Request: {request}"]
@@ -59,4 +60,7 @@ def build_context(
                 else ""
             )
             lines.append(f"  - [{node.role or 'Control'}] {node.title or ''} {b} id={node.automation_id or ''}")
+    if visible_text and visible_text.strip():
+        lines.append("Visible window text (UIA / local OCR):")
+        lines.append(visible_text.strip()[:3000])
     return "\n".join(lines)
